@@ -1,0 +1,120 @@
+import type { LeaderboardEntry, Member, ProofType } from '../types';
+
+export const BASELINE_FLOOR_MINUTES = 60;
+export const MAX_IMPROVEMENT_BONUS = 0.25;
+export const IGNITION_BONUS_PTS = 30;
+export const CONSISTENCY_BONUS_PTS = 40;
+export const CONSISTENCY_MIN_DAYS = 4;
+
+export const VERIFICATION_MULTIPLIERS: Record<ProofType, number> = {
+  photo: 1.0,
+  ai_recap: 1.0,
+  ai_quiz: 1.0,
+  honor_only: 0.5,
+};
+
+export interface SessionAwardInput {
+  durationMinutes: number;
+  todayRawMinutesSoFar: number;
+  dailyCapMinutes: number;
+  proofType: ProofType;
+  startedFastBonus: boolean;
+  coopVerified: boolean;
+}
+
+export interface SessionAwardResult {
+  rawMinutes: number;
+  billableMinutes: number;
+  wasCapped: boolean;
+  verificationMultiplier: number;
+  basePts: number;
+  ignitionBonusPts: number;
+  coopBonusPts: number;
+  totalAwardedPts: number;
+}
+
+/**
+ * Pure server-mirrored scoring formula (see ARCHITECTURE.md §4).
+ * Extra minutes past the daily cap still save to personal stats,
+ * but earn 0 leaderboard points.
+ */
+export function calculateSessionAward(input: SessionAwardInput): SessionAwardResult {
+  const safeDuration = Math.max(1, Math.round(input.durationMinutes));
+  const remainingCap = Math.max(0, input.dailyCapMinutes - input.todayRawMinutesSoFar);
+  const billableMinutes = Math.min(safeDuration, remainingCap);
+  const wasCapped = billableMinutes < safeDuration;
+
+  const verificationMultiplier = VERIFICATION_MULTIPLIERS[input.proofType];
+  const basePts = Math.round(billableMinutes * verificationMultiplier);
+  const ignitionBonusPts = input.startedFastBonus && billableMinutes > 0 ? IGNITION_BONUS_PTS : 0;
+  const coopBonusPts = input.coopVerified && billableMinutes > 0 ? Math.round(basePts * 0.1) : 0;
+
+  return {
+    rawMinutes: safeDuration,
+    billableMinutes,
+    wasCapped,
+    verificationMultiplier,
+    basePts,
+    ignitionBonusPts,
+    coopBonusPts,
+    totalAwardedPts: basePts + ignitionBonusPts + coopBonusPts,
+  };
+}
+
+/**
+ * Computes the weekly squad leaderboard including:
+ * - Rolling 14-day baseline floor (60 min/day) to stop 0-hr sandbagging
+ * - Improvement bonus capped at +25%
+ * - Consistency bonus (+40 pts) for 4+ active days/week
+ */
+export function calculateWeeklyLeaderboard(
+  members: Member[],
+  daysElapsedInWeek = 5
+): LeaderboardEntry[] {
+  const elapsed = Math.max(1, Math.min(7, daysElapsedInWeek));
+
+  const scored = members.map((member) => {
+    const baselineFloorMinutes = Math.max(BASELINE_FLOOR_MINUTES, member.baselineMinutesPerDay);
+    const currentWeekAvgMinutes = member.weekCappedMinutes / elapsed;
+    const rawDelta = (currentWeekAvgMinutes - baselineFloorMinutes) / baselineFloorMinutes;
+    const clampedDelta = Math.max(0, Math.min(MAX_IMPROVEMENT_BONUS, rawDelta));
+    const improvementBonusPts = Math.round(member.weekBasePts * clampedDelta);
+    const consistencyQualified = member.daysActiveThisWeek >= CONSISTENCY_MIN_DAYS;
+    const totalPts =
+      member.weekBasePts +
+      member.weekFlatBonusPts +
+      improvementBonusPts +
+      (consistencyQualified ? CONSISTENCY_BONUS_PTS : 0);
+
+    return {
+      member,
+      rank: 0,
+      baselineFloorMinutes,
+      currentWeekAvgMinutes,
+      deltaRatio: clampedDelta,
+      improvementPct: Math.round(clampedDelta * 100),
+      improvementBonusPts,
+      totalPts,
+      consistencyQualified,
+    };
+  });
+
+  scored.sort((a, b) => b.totalPts - a.totalPts);
+  return scored.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+}
+
+export function formatMinutes(totalMinutes: number): string {
+  const rounded = Math.max(0, Math.round(totalMinutes));
+  const hrs = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  if (hrs === 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
+
+export function formatTimer(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
