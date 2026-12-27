@@ -1,9 +1,11 @@
 import { ArrowRight, Flame, ShieldCheck, Trophy } from 'lucide-react';
 import type { LeaderboardEntry, Member, SquadConfig } from '../types';
+import type { AppMode } from '../lib/storage';
 import { formatMinutes } from '../lib/scoring';
 import { Avatar } from './Avatar';
 
 interface RightRailProps {
+  mode: AppMode;
   currentUser: Member;
   squad: SquadConfig;
   entries: LeaderboardEntry[];
@@ -14,6 +16,7 @@ interface RightRailProps {
 }
 
 export function RightRail({
+  mode,
   currentUser,
   squad,
   entries,
@@ -156,7 +159,7 @@ export function RightRail({
       )}
 
       <p className="text-muted text-[10px] leading-relaxed">
-        Vouch · No-cap study proof for small friend squads · Built with Vite, React, TypeScript & Vercel.
+        Vouch ({mode === 'live' ? 'Live Mode' : 'Demo Mode'}) · No-cap study proof for small friend squads.
       </p>
     </aside>
   );

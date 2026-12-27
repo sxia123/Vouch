@@ -20,6 +20,7 @@ interface FocusStudioProps {
   currentUser: Member;
   squad: SquadConfig;
   liveSquadmates: Member[];
+  isDemoMode: boolean;
   onPublishReceipt: (receipt: Receipt, durationMinutes: number, startedFastBonus: boolean) => void;
 }
 
@@ -29,6 +30,7 @@ export function FocusStudio({
   currentUser,
   squad,
   liveSquadmates,
+  isDemoMode,
   onPublishReceipt,
 }: FocusStudioProps) {
   const [step, setStep] = useState<StudioStep>('setup');
@@ -36,11 +38,14 @@ export function FocusStudio({
   const [goalText, setGoalText] = useState('');
   const [tinyStep, setTinyStep] = useState<string | null>(null);
   const [startedFastBonus, setStartedFastBonus] = useState(true);
+  const setupOpenedAtRef = useRef<number>(Date.now());
 
-  // Timer state
+  // Timer state (uses wall-clock anchor so background tabs stay accurate)
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [running, setRunning] = useState(false);
   const [heartbeatConfirmedAt, setHeartbeatConfirmedAt] = useState(0);
+  const segmentStartRef = useRef<number | null>(null);
+  const accumulatedRef = useRef<number>(0);
 
   // Checkout state
   const [proofType, setProofType] = useState<ProofType>('ai_recap');
@@ -54,9 +59,15 @@ export function FocusStudio({
 
   useEffect(() => {
     if (step !== 'timer' || !running) return;
+    if (segmentStartRef.current === null) {
+      segmentStartRef.current = Date.now();
+    }
     const id = window.setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
-    }, 1000);
+      const segmentSecs = segmentStartRef.current
+        ? Math.floor((Date.now() - segmentStartRef.current) / 1000)
+        : 0;
+      setElapsedSeconds(accumulatedRef.current + segmentSecs);
+    }, 500);
     return () => window.clearInterval(id);
   }, [step, running]);
 
@@ -83,10 +94,39 @@ export function FocusStudio({
     (proofType === 'ai_quiz' && quizPassed);
 
   const handleStart = () => {
+    if (!isDemoMode) {
+      const withinFiveMins = Date.now() - setupOpenedAtRef.current <= 5 * 60 * 1000;
+      setStartedFastBonus(withinFiveMins);
+    }
+    accumulatedRef.current = 0;
+    segmentStartRef.current = Date.now();
     setElapsedSeconds(0);
     setHeartbeatConfirmedAt(0);
     setRunning(true);
     setStep('timer');
+  };
+
+  const handleToggleRunning = () => {
+    if (running) {
+      if (segmentStartRef.current !== null) {
+        accumulatedRef.current += Math.floor((Date.now() - segmentStartRef.current) / 1000);
+        segmentStartRef.current = null;
+      }
+      setElapsedSeconds(accumulatedRef.current);
+      setRunning(false);
+    } else {
+      segmentStartRef.current = Date.now();
+      setRunning(true);
+    }
+  };
+
+  const handleFastForwardDemo = () => {
+    accumulatedRef.current += 25 * 60;
+    const segmentSecs =
+      running && segmentStartRef.current
+        ? Math.floor((Date.now() - segmentStartRef.current) / 1000)
+        : 0;
+    setElapsedSeconds(accumulatedRef.current + segmentSecs);
   };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -182,6 +222,10 @@ export function FocusStudio({
     setRecapText('');
     setPhotoDataUrl(undefined);
     setSelectedQuizIdx(null);
+    accumulatedRef.current = 0;
+    segmentStartRef.current = null;
+    setupOpenedAtRef.current = Date.now();
+    setStartedFastBonus(true);
     setElapsedSeconds(0);
     setStep('setup');
   };
@@ -190,11 +234,22 @@ export function FocusStudio({
     <div className="bg-surface border-hairline border-b sm:rounded-xl sm:border animate-fade-up">
       {/* Instagram Composer-style header */}
       <div className="border-subtle flex items-center justify-between border-b px-4 py-3">
-        <span className="text-primary text-sm font-bold">
-          {step === 'setup' && 'New Focus Block'}
-          {step === 'timer' && 'Focusing Now'}
-          {step === 'checkout' && '15s Proof Checkout'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-primary text-sm font-bold">
+            {step === 'setup' && 'New Focus Block'}
+            {step === 'timer' && 'Focusing Now'}
+            {step === 'checkout' && '15s Proof Checkout'}
+          </span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+              isDemoMode
+                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {isDemoMode ? 'Demo' : 'Live'}
+          </span>
+        </div>
         <span className="text-secondary text-[11px] font-semibold">
           Today: {formatMinutes(currentUser.todayRawMinutes)} / {formatMinutes(squad.dailyCapMinutes)} cap
         </span>
@@ -215,15 +270,21 @@ export function FocusStudio({
                 </p>
               </div>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-secondary">
-              <input
-                type="checkbox"
-                checked={startedFastBonus}
-                onChange={(e) => setStartedFastBonus(e.target.checked)}
-                className="accent-[#0095f6]"
-              />
-              Eligible
-            </label>
+            {isDemoMode ? (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-secondary">
+                <input
+                  type="checkbox"
+                  checked={startedFastBonus}
+                  onChange={(e) => setStartedFastBonus(e.target.checked)}
+                  className="accent-[#0095f6]"
+                />
+                Eligible
+              </label>
+            ) : (
+              <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                Auto-tracked
+              </span>
+            )}
           </div>
 
           {/* Subject picker */}
@@ -384,25 +445,32 @@ export function FocusStudio({
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => setRunning((r) => !r)}
+              onClick={handleToggleRunning}
               className="bg-elevated text-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition hover:opacity-90"
             >
               {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
               {running ? 'Pause' : 'Resume'}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setElapsedSeconds((s) => s + 25 * 60)}
-              className="border-hairline text-secondary hover:text-primary inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition"
-              title="Hackathon demo shortcut"
-            >
-              <FastForward className="h-4 w-4" /> Demo +25m
-            </button>
+            {isDemoMode && (
+              <button
+                type="button"
+                onClick={handleFastForwardDemo}
+                className="border-hairline text-secondary hover:text-primary inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition"
+                title="Hackathon demo shortcut"
+              >
+                <FastForward className="h-4 w-4" /> Demo +25m
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => {
+                if (running && segmentStartRef.current !== null) {
+                  accumulatedRef.current += Math.floor((Date.now() - segmentStartRef.current) / 1000);
+                  segmentStartRef.current = null;
+                  setElapsedSeconds(accumulatedRef.current);
+                }
                 setRunning(false);
                 setStep('checkout');
               }}

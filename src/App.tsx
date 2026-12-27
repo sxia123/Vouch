@@ -3,13 +3,14 @@ import {
   Bell,
   Home,
   Moon,
+  Plus,
   PlusSquare,
   RotateCcw,
   Sun,
   Trophy,
   User,
 } from 'lucide-react';
-import type { ActivityItem, Member, Receipt, SquadConfig, TabKey } from './types';
+import type { Member, Receipt, TabKey } from './types';
 import {
   INITIAL_ACTIVITIES,
   INITIAL_MEMBERS,
@@ -17,6 +18,16 @@ import {
   INITIAL_SQUAD,
 } from './data/seed';
 import { calculateWeeklyLeaderboard } from './lib/scoring';
+import {
+  type AppMode,
+  type AppState,
+  clearLiveState,
+  DEMO_STORAGE_KEY,
+  getTodayWeekdayIndex,
+  loadLiveState,
+  MODE_STORAGE_KEY,
+  saveLiveState,
+} from './lib/storage';
 import { StoryTray } from './components/StoryTray';
 import { StoryViewer } from './components/StoryViewer';
 import { ReceiptCard } from './components/ReceiptCard';
@@ -26,25 +37,17 @@ import { ActivityView } from './components/ActivityView';
 import { ProfileView } from './components/ProfileView';
 import { RightRail } from './components/RightRail';
 import { Avatar } from './components/Avatar';
-import { VouchWordmark } from './components/VouchLogo';
+import { VouchLogoMark, VouchWordmark } from './components/VouchLogo';
 import { ConfettiBurst } from './components/ConfettiBurst';
+import { LiveOnboarding } from './components/LiveOnboarding';
 
-const STORAGE_KEY = 'vouch_demo_state_v1';
 const THEME_KEY = 'vouch_theme';
 
-interface PersistedState {
-  squad: SquadConfig;
-  members: Member[];
-  receipts: Receipt[];
-  activities: ActivityItem[];
-  viewedStoryIds: string[];
-}
-
-function loadInitialState(): PersistedState {
+function loadDemoState(): AppState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as PersistedState;
+      const parsed = JSON.parse(raw) as AppState;
       if (parsed?.members?.length && parsed?.receipts && parsed?.squad) {
         return parsed;
       }
@@ -61,8 +64,21 @@ function loadInitialState(): PersistedState {
   };
 }
 
+function loadInitialMode(): AppMode {
+  try {
+    const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
+    if (saved === 'live' || saved === 'demo') return saved;
+  } catch {
+    // Ignore storage failures
+  }
+  return 'demo';
+}
+
 export default function App() {
-  const [state, setState] = useState<PersistedState>(() => loadInitialState());
+  const [mode, setMode] = useState<AppMode>(() => loadInitialMode());
+  const [demoState, setDemoState] = useState<AppState>(() => loadDemoState());
+  const [liveState, setLiveState] = useState<AppState | null>(() => loadLiveState());
+
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [storyMemberId, setStoryMemberId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -86,36 +102,86 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(MODE_STORAGE_KEY, mode);
     } catch {
-      // Ignore quota errors (e.g. large uploaded images)
+      // Ignore storage failures
     }
-  }, [state]);
+  }, [mode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(demoState));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [demoState]);
+
+  useEffect(() => {
+    if (liveState) saveLiveState(liveState);
+  }, [liveState]);
 
   const showToast = (message: string) => {
     setToast(message);
     window.setTimeout(() => {
       setToast((curr) => (curr === message ? null : curr));
-    }, 2400);
+    }, 2500);
   };
 
-  const membersById = useMemo(() => {
-    const map: Record<string, Member> = {};
-    for (const m of state.members) map[m.id] = m;
-    return map;
-  }, [state.members]);
+  const switchMode = (nextMode: AppMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setStoryMemberId(null);
+    setActiveTab('home');
+    showToast(
+      nextMode === 'live'
+        ? 'Switched to Live Mode (real timers, no demo data).'
+        : 'Switched to Demo Mode (sample squad loaded).'
+    );
+  };
+
+  const state: AppState = mode === 'live' && liveState ? liveState : demoState;
+  const daysElapsed = mode === 'live' ? getTodayWeekdayIndex() + 1 : 5;
+
+  const leaderboardEntries = useMemo(
+    () => calculateWeeklyLeaderboard(state.members, daysElapsed),
+    [state.members, daysElapsed]
+  );
+
+  // Show onboarding when in Live Mode with no created workspace yet
+  if (mode === 'live' && !liveState) {
+    return (
+      <LiveOnboarding
+        onComplete={(initial) => {
+          setLiveState(initial);
+          saveLiveState(initial);
+          setActiveTab('home');
+          setShowConfetti(true);
+          window.setTimeout(() => setShowConfetti(false), 1100);
+          showToast(`Welcome, ${initial.members[0].displayName}! Share ${initial.squad.inviteCode} to invite friends.`);
+        }}
+        onSwitchToDemo={() => switchMode('demo')}
+      />
+    );
+  }
+
+  const updateState = (updater: (prev: AppState) => AppState) => {
+    if (mode === 'live') {
+      setLiveState((prev) => (prev ? updater(prev) : prev));
+    } else {
+      setDemoState(updater);
+    }
+  };
+
+  const membersById: Record<string, Member> = {};
+  for (const m of state.members) membersById[m.id] = m;
 
   const currentUser = state.members.find((m) => m.isCurrentUser) ?? state.members[0];
   const liveSquadmates = state.members.filter((m) => m.isLive && !m.isCurrentUser);
-  const leaderboardEntries = useMemo(
-    () => calculateWeeklyLeaderboard(state.members, 5),
-    [state.members]
-  );
   const currentUserEntry = leaderboardEntries.find((e) => e.member.id === currentUser.id);
 
   const openStory = (memberId: string) => {
     setStoryMemberId(memberId);
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       viewedStoryIds: prev.viewedStoryIds.includes(memberId)
         ? prev.viewedStoryIds
@@ -124,7 +190,7 @@ export default function App() {
   };
 
   const handleToggleVouch = (receiptId: string) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
         if (r.id !== receiptId) return r;
@@ -141,7 +207,7 @@ export default function App() {
 
   const handleToggleCap = (receiptId: string) => {
     let added = false;
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
         if (r.id !== receiptId) return r;
@@ -159,7 +225,7 @@ export default function App() {
   };
 
   const handleToggleBookmark = (receiptId: string) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) =>
         r.id === receiptId ? { ...r, bookmarked: !r.bookmarked } : r
@@ -168,7 +234,7 @@ export default function App() {
   };
 
   const handleAddComment = (receiptId: string, text: string) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) =>
         r.id === receiptId
@@ -206,18 +272,25 @@ export default function App() {
     durationMinutes: number,
     startedFastBonus: boolean
   ) => {
-    setState((prev) => ({
+    const dayIdx = mode === 'live' ? getTodayWeekdayIndex() : 4;
+    updateState((prev) => ({
       ...prev,
       receipts: [receipt, ...prev.receipts],
       members: prev.members.map((m) => {
         if (m.id !== currentUser.id) return m;
         const nextDaily = [...m.dailyHistory];
-        nextDaily[4] = (nextDaily[4] ?? 0) + durationMinutes;
+        const firstSessionToday = (nextDaily[dayIdx] ?? 0) === 0;
+        nextDaily[dayIdx] = (nextDaily[dayIdx] ?? 0) + durationMinutes;
         return {
           ...m,
           todayRawMinutes: m.todayRawMinutes + durationMinutes,
           weekRawMinutes: m.weekRawMinutes + durationMinutes,
           weekCappedMinutes: m.weekCappedMinutes + receipt.billableMinutes,
+          daysActiveThisWeek:
+            firstSessionToday && mode === 'live'
+              ? Math.min(7, m.daysActiveThisWeek + 1)
+              : m.daysActiveThisWeek,
+          streakDays: firstSessionToday && mode === 'live' ? m.streakDays + 1 : m.streakDays,
           weekBasePts: m.weekBasePts + Math.max(0, receipt.awardedPts - (startedFastBonus ? 30 : 0)),
           weekFlatBonusPts: m.weekFlatBonusPts + (startedFastBonus ? 30 : 0),
           sessionsCount: m.sessionsCount + 1,
@@ -244,7 +317,7 @@ export default function App() {
   };
 
   const handleChangeDailyCap = (minutes: number) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       squad: { ...prev.squad, dailyCapMinutes: minutes },
     }));
@@ -256,17 +329,24 @@ export default function App() {
     showToast(`Invite code ${state.squad.inviteCode} copied!`);
   };
 
-  const handleResetDemo = () => {
-    window.localStorage.removeItem(STORAGE_KEY);
-    setState({
-      squad: INITIAL_SQUAD,
-      members: INITIAL_MEMBERS,
-      receipts: INITIAL_RECEIPTS,
-      activities: INITIAL_ACTIVITIES,
-      viewedStoryIds: [],
-    });
-    setActiveTab('home');
-    showToast('Demo squad reset.');
+  const handleResetCurrentMode = () => {
+    if (mode === 'live') {
+      clearLiveState();
+      setLiveState(null);
+      setActiveTab('home');
+      showToast('Live workspace cleared — ready to set up fresh.');
+    } else {
+      window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      setDemoState({
+        squad: INITIAL_SQUAD,
+        members: INITIAL_MEMBERS,
+        receipts: INITIAL_RECEIPTS,
+        activities: INITIAL_ACTIVITIES,
+        viewedStoryIds: [],
+      });
+      setActiveTab('home');
+      showToast('Demo squad reset.');
+    }
   };
 
   const navItems: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -281,7 +361,7 @@ export default function App() {
     <div className="bg-canvas text-primary min-h-screen">
       {/* Desktop / Tablet Left Sidebar (Instagram Web shell) */}
       <aside className="bg-surface border-hairline fixed inset-y-0 left-0 z-30 hidden flex-col justify-between border-r px-3 py-6 md:flex md:w-[76px] lg:w-[232px] lg:px-4">
-        <div className="space-y-8">
+        <div className="space-y-6">
           <button
             type="button"
             onClick={() => setActiveTab('home')}
@@ -289,6 +369,35 @@ export default function App() {
           >
             <VouchWordmark markSize={34} showTagline hideTextClass="hidden lg:block" />
           </button>
+
+          {/* Demo / Live Mode Switcher */}
+          <div className="hidden lg:block">
+            <div className="bg-elevated grid grid-cols-2 gap-1 rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => switchMode('demo')}
+                className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  mode === 'demo'
+                    ? 'bg-surface text-primary shadow-sm'
+                    : 'text-muted hover:text-primary'
+                }`}
+              >
+                Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('live')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  mode === 'live'
+                    ? 'bg-surface text-emerald-600 shadow-sm dark:text-emerald-400'
+                    : 'text-muted hover:text-primary'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${mode === 'live' ? 'bg-emerald-500' : 'bg-current opacity-40'}`} />
+                Live
+              </button>
+            </div>
+          </div>
 
           <nav className="space-y-1">
             {navItems.map((item) => {
@@ -318,6 +427,16 @@ export default function App() {
         </div>
 
         <div className="space-y-1">
+          {/* Compact tablet mode toggle */}
+          <button
+            type="button"
+            onClick={() => switchMode(mode === 'demo' ? 'live' : 'demo')}
+            className="text-secondary hover:bg-elevated flex w-full items-center justify-center rounded-xl py-2 text-[10px] font-extrabold uppercase lg:hidden"
+            title="Switch Demo / Live Mode"
+          >
+            {mode === 'live' ? 'LIVE' : 'DEMO'}
+          </button>
+
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
@@ -332,11 +451,13 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={handleResetDemo}
+            onClick={handleResetCurrentMode}
             className="text-muted hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition lg:justify-start"
           >
             <RotateCcw className="h-4 w-4" />
-            <span className="hidden lg:inline">Reset demo</span>
+            <span className="hidden lg:inline">
+              {mode === 'live' ? 'Reset live profile' : 'Reset demo'}
+            </span>
           </button>
           <button
             type="button"
@@ -364,10 +485,14 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab('leaderboard')}
-            className="bg-elevated text-primary rounded-full px-2.5 py-1 text-[11px] font-bold"
+            onClick={() => switchMode(mode === 'demo' ? 'live' : 'demo')}
+            className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide transition ${
+              mode === 'live'
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+            }`}
           >
-            {Math.round(state.squad.dailyCapMinutes / 60)}h cap
+            {mode === 'live' ? '● Live' : 'Demo'}
           </button>
           <button
             type="button"
@@ -375,11 +500,7 @@ export default function App() {
             aria-label="Toggle dark mode"
             className="text-primary rounded-full p-1.5 hover:bg-elevated"
           >
-            {darkMode ? (
-              <Sun className="h-5 w-5 transition-transform duration-300 hover:rotate-45" />
-            ) : (
-              <Moon className="h-5 w-5 transition-transform duration-300 hover:-rotate-12" />
-            )}
+            {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
           </button>
         </div>
       </header>
@@ -398,26 +519,51 @@ export default function App() {
                   onOpenStory={openStory}
                   onStartFocus={() => setActiveTab('focus')}
                 />
-                <div className="space-y-4">
-                  {state.receipts.map((receipt) => {
-                    const author = membersById[receipt.authorId];
-                    if (!author) return null;
-                    return (
-                      <ReceiptCard
-                        key={receipt.id}
-                        receipt={receipt}
-                        author={author}
-                        membersById={membersById}
-                        currentUserId={currentUser.id}
-                        onToggleVouch={handleToggleVouch}
-                        onToggleCap={handleToggleCap}
-                        onToggleBookmark={handleToggleBookmark}
-                        onAddComment={handleAddComment}
-                        onOpenStory={openStory}
-                      />
-                    );
-                  })}
-                </div>
+
+                {state.receipts.length === 0 ? (
+                  <section className="bg-surface border-hairline flex flex-col items-center border-y px-6 py-12 text-center sm:rounded-xl sm:border animate-fade-up">
+                    <VouchLogoMark size={56} />
+                    <h2 className="font-display text-primary mt-4 text-lg font-extrabold">
+                      Your feed is clean & ready
+                    </h2>
+                    <p className="text-secondary mt-1.5 max-w-xs text-xs leading-relaxed">
+                      Finish your first honest focus block and drop a proof receipt — or share{' '}
+                      <span className="font-mono font-bold text-[#0095f6]">
+                        {state.squad.inviteCode}
+                      </span>{' '}
+                      with friends.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('focus')}
+                      className="ig-btn-gradient mt-5 inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-95"
+                    >
+                      <Plus className="h-4 w-4 stroke-[3]" />
+                      Start First Focus Block
+                    </button>
+                  </section>
+                ) : (
+                  <div className="space-y-4">
+                    {state.receipts.map((receipt) => {
+                      const author = membersById[receipt.authorId];
+                      if (!author) return null;
+                      return (
+                        <ReceiptCard
+                          key={receipt.id}
+                          receipt={receipt}
+                          author={author}
+                          membersById={membersById}
+                          currentUserId={currentUser.id}
+                          onToggleVouch={handleToggleVouch}
+                          onToggleCap={handleToggleCap}
+                          onToggleBookmark={handleToggleBookmark}
+                          onAddComment={handleAddComment}
+                          onOpenStory={openStory}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </>
             )}
 
@@ -436,6 +582,7 @@ export default function App() {
                 currentUser={currentUser}
                 squad={state.squad}
                 liveSquadmates={liveSquadmates}
+                isDemoMode={mode === 'demo'}
                 onPublishReceipt={handlePublishReceipt}
               />
             )}
@@ -465,6 +612,7 @@ export default function App() {
 
           {/* Right Sidebar Rail on XL Screens */}
           <RightRail
+            mode={mode}
             currentUser={currentUser}
             squad={state.squad}
             entries={leaderboardEntries}
@@ -487,7 +635,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab(item.key)}
               aria-label={item.label}
-              className={`flex h-full flex-1 items-center justify-center transition ${
+              className={`flex h-full flex-1 items-center justify-center transition active:scale-90 ${
                 isActive ? 'text-primary' : 'text-muted'
               }`}
             >

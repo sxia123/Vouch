@@ -51,26 +51,30 @@ export function ActivityView({
       <h3 className="text-primary px-4 pt-3 pb-1 text-xs font-extrabold uppercase tracking-wider">
         {title}
       </h3>
-      {items.map((item) => {
-        const actor = membersById[item.actorId];
-        if (!actor) return null;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={onJumpToFeed}
-            className="hover:bg-elevated flex w-full items-center gap-3 px-4 py-2.5 text-left transition"
-          >
-            <Avatar member={actor} size="sm" ring={actor.isLive ? 'live' : 'none'} />
-            <p className="text-primary flex-1 text-xs leading-snug">
-              <span className="mr-1 font-bold">{actor.username}</span>
-              {item.text}
-              <span className="text-muted ml-1.5">{item.timeLabel}</span>
-            </p>
-            <span className="shrink-0">{renderIcon(item.type)}</span>
-          </button>
-        );
-      })}
+      {items.length === 0 ? (
+        <p className="text-muted px-4 py-3 text-xs">No activity yet — start a focus block to kick things off.</p>
+      ) : (
+        items.map((item) => {
+          const actor = membersById[item.actorId];
+          if (!actor) return null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={onJumpToFeed}
+              className="hover:bg-elevated flex w-full items-center gap-3 px-4 py-2.5 text-left transition"
+            >
+              <Avatar member={actor} size="sm" ring={actor.isLive ? 'live' : 'none'} />
+              <p className="text-primary flex-1 text-xs leading-snug">
+                <span className="mr-1 font-bold">{actor.username}</span>
+                {item.text}
+                <span className="text-muted ml-1.5">{item.timeLabel}</span>
+              </p>
+              <span className="shrink-0">{renderIcon(item.type)}</span>
+            </button>
+          );
+        })
+      )}
     </div>
   );
 

@@ -126,49 +126,60 @@ export function LeaderboardView({
         </div>
       </section>
 
-      {/* Top 3 Podium */}
-      <section className="grid grid-cols-3 gap-2.5 px-3 sm:px-0">
-        {[top3[1], top3[0], top3[2]].map((entry, visualIdx) => {
-          if (!entry) return null;
-          const isFirst = visualIdx === 1;
-          return (
-            <button
-              key={entry.member.id}
-              type="button"
-              onClick={() => !entry.member.isCurrentUser && onOpenStory(entry.member.id)}
-              className={`bg-surface border-hairline flex flex-col items-center rounded-xl border p-3 text-center transition duration-200 hover:-translate-y-1 hover:shadow-md active:scale-[0.98] ${
-                isFirst ? 'ring-2 ring-amber-400/70' : ''
-              }`}
-            >
-              <span
-                className={`mb-2 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                  entry.rank === 1
-                    ? 'bg-amber-400 text-amber-950'
-                    : entry.rank === 2
-                    ? 'bg-slate-200 text-slate-800'
-                    : 'bg-orange-200 text-orange-900'
+      {/* Top 3 Podium (when 3+ squadmates) or Solo Spotlight */}
+      {entries.length >= 3 ? (
+        <section className="grid grid-cols-3 gap-2.5 px-3 sm:px-0">
+          {[top3[1], top3[0], top3[2]].map((entry, visualIdx) => {
+            if (!entry) return null;
+            const isFirst = visualIdx === 1;
+            return (
+              <button
+                key={entry.member.id}
+                type="button"
+                onClick={() => !entry.member.isCurrentUser && onOpenStory(entry.member.id)}
+                className={`bg-surface border-hairline flex flex-col items-center rounded-xl border p-3 text-center transition duration-200 hover:-translate-y-1 hover:shadow-md active:scale-[0.98] ${
+                  isFirst ? 'ring-2 ring-amber-400/70' : ''
                 }`}
               >
-                #{entry.rank}
-              </span>
-              <Avatar
-                member={entry.member}
-                size={isFirst ? 'lg' : 'md'}
-                ring={entry.member.isLive ? 'live' : 'ig'}
-              />
-              <p className="text-primary mt-2 w-full truncate text-xs font-bold">
-                {entry.member.displayName.split(' ')[0]}
-              </p>
-              <p className="text-primary text-sm font-extrabold tabular-nums">
-                {entry.totalPts.toLocaleString()}
-              </p>
-              <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                {entry.improvementPct > 0 ? `+${entry.improvementPct}% boost` : `${entry.member.streakDays}d streak`}
-              </p>
-            </button>
-          );
-        })}
-      </section>
+                <span
+                  className={`mb-2 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                    entry.rank === 1
+                      ? 'bg-amber-400 text-amber-950'
+                      : entry.rank === 2
+                      ? 'bg-slate-200 text-slate-800'
+                      : 'bg-orange-200 text-orange-900'
+                  }`}
+                >
+                  #{entry.rank}
+                </span>
+                <Avatar
+                  member={entry.member}
+                  size={isFirst ? 'lg' : 'md'}
+                  ring={entry.member.isLive ? 'live' : 'ig'}
+                />
+                <p className="text-primary mt-2 w-full truncate text-xs font-bold">
+                  {entry.member.displayName.split(' ')[0]}
+                </p>
+                <p className="text-primary text-sm font-extrabold tabular-nums">
+                  {entry.totalPts.toLocaleString()}
+                </p>
+                <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  {entry.improvementPct > 0 ? `+${entry.improvementPct}% boost` : `${entry.member.streakDays}d streak`}
+                </p>
+              </button>
+            );
+          })}
+        </section>
+      ) : (
+        <section className="bg-surface border-hairline mx-3 flex flex-col items-center rounded-xl border p-5 text-center sm:mx-0">
+          <p className="text-primary text-sm font-bold">
+            Share <span className="font-mono text-[#0095f6]">{squad.inviteCode}</span> to fill your podium
+          </p>
+          <p className="text-secondary mt-1 max-w-sm text-xs">
+            Invite up to {squad.maxMembers - entries.length} more friends to unlock head-to-head rankings and shared streak bonuses.
+          </p>
+        </section>
+      )}
 
       {/* Filter Tabs */}
       <section className="bg-surface border-hairline overflow-hidden border-y sm:rounded-xl sm:border">
