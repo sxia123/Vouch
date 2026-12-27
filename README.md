@@ -1,4 +1,6 @@
-# EducationHackathon — LockedIn
+# Vouch
+
+*"No-cap studying. Drop the receipt."*
 
 An Instagram-inspired anti-procrastination study accountability app built for small friend squads — designed to fix the burnout, fake-hour cheating, and shame spirals of traditional study leaderboards.
 

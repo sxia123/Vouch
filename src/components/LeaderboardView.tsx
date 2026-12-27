@@ -92,7 +92,7 @@ export function LeaderboardView({
           </div>
           <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
             <div
-              className="ig-btn-gradient h-full rounded-full transition-all duration-500"
+              className="ig-btn-gradient bar-shimmer h-full rounded-full transition-all duration-700"
               style={{ width: `${coopPct}%` }}
             />
           </div>
@@ -136,7 +136,7 @@ export function LeaderboardView({
               key={entry.member.id}
               type="button"
               onClick={() => !entry.member.isCurrentUser && onOpenStory(entry.member.id)}
-              className={`bg-surface border-hairline flex flex-col items-center rounded-xl border p-3 text-center transition hover:scale-[1.01] ${
+              className={`bg-surface border-hairline flex flex-col items-center rounded-xl border p-3 text-center transition duration-200 hover:-translate-y-1 hover:shadow-md active:scale-[0.98] ${
                 isFirst ? 'ring-2 ring-amber-400/70' : ''
               }`}
             >

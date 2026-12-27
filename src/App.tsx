@@ -26,9 +26,11 @@ import { ActivityView } from './components/ActivityView';
 import { ProfileView } from './components/ProfileView';
 import { RightRail } from './components/RightRail';
 import { Avatar } from './components/Avatar';
+import { VouchWordmark } from './components/VouchLogo';
+import { ConfettiBurst } from './components/ConfettiBurst';
 
-const STORAGE_KEY = 'lockedin_demo_state_v1';
-const THEME_KEY = 'lockedin_theme';
+const STORAGE_KEY = 'vouch_demo_state_v1';
+const THEME_KEY = 'vouch_theme';
 
 interface PersistedState {
   squad: SquadConfig;
@@ -64,6 +66,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [storyMemberId, setStoryMemberId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [showConfetti, setShowConfetti] = useState(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_KEY) === 'dark';
@@ -235,7 +238,9 @@ export default function App() {
       ],
     }));
     setActiveTab('home');
-    showToast(`Receipt posted! +${receipt.awardedPts} pts added to your squad.`);
+    setShowConfetti(true);
+    window.setTimeout(() => setShowConfetti(false), 1100);
+    showToast(`Vouch receipt posted! +${receipt.awardedPts} pts for your squad.`);
   };
 
   const handleChangeDailyCap = (minutes: number) => {
@@ -280,19 +285,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="flex items-center gap-2.5 px-2 text-left"
+            className="flex items-center px-1.5 text-left transition active:scale-95"
           >
-            <div className="ig-btn-gradient flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold text-white shadow-sm">
-              LI
-            </div>
-            <div className="hidden lg:block">
-              <span className="font-display text-primary text-xl font-extrabold tracking-tight">
-                LockedIn
-              </span>
-              <span className="text-muted block text-[10px] font-semibold -mt-1">
-                Squad Proof
-              </span>
-            </div>
+            <VouchWordmark markSize={34} showTagline hideTextClass="hidden lg:block" />
           </button>
 
           <nav className="space-y-1">
@@ -304,13 +299,17 @@ export default function App() {
                   key={item.key}
                   type="button"
                   onClick={() => setActiveTab(item.key)}
-                  className={`flex w-full items-center justify-center gap-3.5 rounded-xl px-3 py-2.5 text-sm transition lg:justify-start ${
+                  className={`group flex w-full items-center justify-center gap-3.5 rounded-xl px-3 py-2.5 text-sm transition active:scale-[0.97] lg:justify-start ${
                     isActive
                       ? 'bg-elevated text-primary font-extrabold'
                       : 'text-secondary hover:bg-elevated hover:text-primary font-medium'
                   }`}
                 >
-                  <Icon className={`h-6 w-6 shrink-0 ${isActive ? 'stroke-[2.5]' : 'stroke-[1.9]'}`} />
+                  <Icon
+                    className={`h-6 w-6 shrink-0 transition-transform duration-150 ${
+                      isActive ? 'scale-105 stroke-[2.5]' : 'stroke-[1.9] group-hover:scale-105'
+                    }`}
+                  />
                   <span className="hidden lg:inline">{item.label}</span>
                 </button>
               );
@@ -324,7 +323,11 @@ export default function App() {
             onClick={() => setDarkMode((d) => !d)}
             className="text-secondary hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition lg:justify-start"
           >
-            {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            {darkMode ? (
+              <Sun className="h-5 w-5 transition-transform duration-300 hover:rotate-45" />
+            ) : (
+              <Moon className="h-5 w-5 transition-transform duration-300 hover:-rotate-12" />
+            )}
             <span className="hidden lg:inline">{darkMode ? 'Light mode' : 'Dark mode'}</span>
           </button>
           <button
@@ -353,14 +356,9 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('home')}
-          className="flex items-center gap-2"
+          className="transition active:scale-95"
         >
-          <div className="ig-btn-gradient flex h-7 w-7 items-center justify-center rounded-lg text-[10px] font-extrabold text-white">
-            LI
-          </div>
-          <span className="font-display text-primary text-lg font-extrabold tracking-tight">
-            LockedIn
-          </span>
+          <VouchWordmark markSize={28} />
         </button>
 
         <div className="flex items-center gap-2">
@@ -377,7 +375,11 @@ export default function App() {
             aria-label="Toggle dark mode"
             className="text-primary rounded-full p-1.5 hover:bg-elevated"
           >
-            {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            {darkMode ? (
+              <Sun className="h-5 w-5 transition-transform duration-300 hover:rotate-45" />
+            ) : (
+              <Moon className="h-5 w-5 transition-transform duration-300 hover:-rotate-12" />
+            )}
           </button>
         </div>
       </header>
@@ -527,6 +529,9 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      {/* Celebratory Confetti Burst on Verified Receipt Post */}
+      {showConfetti && <ConfettiBurst />}
     </div>
   );
 }

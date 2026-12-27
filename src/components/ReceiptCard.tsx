@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import {
   BadgeCheck,
@@ -13,6 +14,9 @@ import {
 import type { Member, Receipt } from '../types';
 import { Avatar } from './Avatar';
 import { ProofCanvas } from './ProofCanvas';
+import { VouchLogoMark } from './VouchLogo';
+
+const SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
 
 interface ReceiptCardProps {
   receipt: Receipt;
@@ -40,13 +44,31 @@ export function ReceiptCard({
   const [commentText, setCommentText] = useState('');
   const [showComments, setShowComments] = useState(receipt.comments.length <= 2);
   const [showBurst, setShowBurst] = useState(false);
+  const [vouchAnimKey, setVouchAnimKey] = useState(0);
+  const [capAnimKey, setCapAnimKey] = useState(0);
+  const [saveAnimKey, setSaveAnimKey] = useState(0);
 
   const hasVouched = receipt.vouchIds.includes(currentUserId);
   const hasCapped = receipt.capIds.includes(currentUserId);
   const isVerified = receipt.proofType !== 'honor_only';
 
+  const triggerVouch = () => {
+    onToggleVouch(receipt.id);
+    setVouchAnimKey((k) => k + 1);
+  };
+
+  const triggerCap = () => {
+    onToggleCap(receipt.id);
+    setCapAnimKey((k) => k + 1);
+  };
+
+  const triggerBookmark = () => {
+    onToggleBookmark(receipt.id);
+    setSaveAnimKey((k) => k + 1);
+  };
+
   const handleDoubleTap = () => {
-    if (!hasVouched) onToggleVouch(receipt.id);
+    if (!hasVouched) triggerVouch();
     setShowBurst(true);
     window.setTimeout(() => setShowBurst(false), 780);
   };
@@ -117,8 +139,22 @@ export function ReceiptCard({
         />
 
         {showBurst && (
-          <div className="pointer-events-none absolute left-1/2 top-1/2 animate-heart-burst">
-            <Heart className="h-24 w-24 fill-white text-white drop-shadow-2xl" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2">
+            {SPARK_ANGLES.map((deg, idx) => (
+              <span
+                key={deg}
+                className="animate-spark-fly absolute left-0 top-0 h-2.5 w-2.5 rounded-full"
+                style={
+                  {
+                    backgroundColor: idx % 2 === 0 ? '#feda75' : '#ffffff',
+                    '--angle': `${deg}deg`,
+                  } as CSSProperties
+                }
+              />
+            ))}
+            <div className="animate-heart-burst relative drop-shadow-2xl">
+              <VouchLogoMark size={86} />
+            </div>
           </div>
         )}
       </div>
@@ -128,12 +164,15 @@ export function ReceiptCard({
         <div className="flex items-center gap-3.5">
           <button
             type="button"
-            onClick={() => onToggleVouch(receipt.id)}
+            onClick={triggerVouch}
             aria-label="Vouch for session"
             className="flex items-center gap-1 transition active:scale-90"
           >
             <Heart
+              key={vouchAnimKey}
               className={`h-6 w-6 transition ${
+                vouchAnimKey > 0 ? 'animate-vouch-pop' : ''
+              } ${
                 hasVouched
                   ? 'fill-rose-500 text-rose-500'
                   : 'text-primary hover:text-secondary'
@@ -145,17 +184,20 @@ export function ReceiptCard({
             type="button"
             onClick={() => setShowComments((s) => !s)}
             aria-label="Toggle comments"
-            className="text-primary hover:text-secondary transition active:scale-90"
+            className="text-primary hover:text-secondary transition hover:scale-105 active:scale-90"
           >
             <MessageCircle className="h-6 w-6" />
           </button>
 
           <button
+            key={capAnimKey}
             type="button"
-            onClick={() => onToggleCap(receipt.id)}
+            onClick={triggerCap}
             aria-label="Flag Cap?"
             title="Playful doubt button — ask your friend to drop extra proof"
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold transition active:scale-95 ${
+              capAnimKey > 0 ? 'animate-cap-wiggle' : ''
+            } ${
               hasCapped
                 ? 'bg-amber-500 text-white shadow-sm'
                 : 'bg-elevated text-secondary hover:text-primary'
@@ -171,12 +213,15 @@ export function ReceiptCard({
 
         <button
           type="button"
-          onClick={() => onToggleBookmark(receipt.id)}
+          onClick={triggerBookmark}
           aria-label="Save receipt"
           className="text-primary hover:text-secondary transition active:scale-90"
         >
           <Bookmark
-            className={`h-6 w-6 ${receipt.bookmarked ? 'fill-current' : ''}`}
+            key={saveAnimKey}
+            className={`h-6 w-6 ${saveAnimKey > 0 ? 'animate-bookmark-snap' : ''} ${
+              receipt.bookmarked ? 'fill-current' : ''
+            }`}
           />
         </button>
       </div>
@@ -184,7 +229,7 @@ export function ReceiptCard({
       {/* Caption, Badges, Metadata & Comments */}
       <div className="space-y-2 px-3.5 pb-3.5">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-          <span className="text-primary">
+          <span key={receipt.vouchIds.length} className="text-primary animate-number-pop">
             {receipt.vouchIds.length} {receipt.vouchIds.length === 1 ? 'vouch' : 'vouches'}
           </span>
           {receipt.startedFastBonus && (

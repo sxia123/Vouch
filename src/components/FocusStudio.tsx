@@ -309,21 +309,63 @@ export function FocusStudio({
         </div>
       )}
 
-      {step === 'timer' && (
-        <div className="flex flex-col items-center space-y-5 p-6 text-center">
-          <div className="story-ring-ig flex h-52 w-52 items-center justify-center rounded-full p-2 shadow-lg">
-            <div className="bg-surface flex h-full w-full flex-col items-center justify-center rounded-full">
-              <span className="text-secondary text-xs font-bold uppercase tracking-wider">
-                {subject}
-              </span>
-              <span className="font-display text-primary mt-1 text-4xl font-extrabold tabular-nums">
-                {formatTimer(elapsedSeconds)}
-              </span>
-              <span className="mt-1 text-[11px] font-semibold text-emerald-500">
-                {running ? 'Heartbeat Active' : 'Paused'}
-              </span>
+      {step === 'timer' && (() => {
+        const ringRadius = 96;
+        const circumference = 2 * Math.PI * ringRadius;
+        const blockProgress = Math.min(1, (elapsedSeconds % 1500) / 1500);
+        const dashOffset = circumference * (1 - (elapsedSeconds > 0 && blockProgress === 0 ? 1 : blockProgress));
+
+        return (
+          <div className="animate-fade-up flex flex-col items-center space-y-5 p-6 text-center">
+            <div className="relative flex h-56 w-56 items-center justify-center">
+              <svg className="h-full w-full -rotate-90" viewBox="0 0 220 220">
+                <defs>
+                  <linearGradient id="focus-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#feda75" />
+                    <stop offset="30%" stopColor="#fa7e1e" />
+                    <stop offset="60%" stopColor="#d62976" />
+                    <stop offset="100%" stopColor="#4f5bd5" />
+                  </linearGradient>
+                </defs>
+                <circle
+                  cx="110"
+                  cy="110"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="10"
+                  className="text-neutral-200 dark:text-neutral-800"
+                />
+                <circle
+                  cx="110"
+                  cy="110"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="url(#focus-ring-grad)"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
+                  className="transition-[stroke-dashoffset] duration-700 ease-linear"
+                />
+              </svg>
+              <div className="absolute inset-4 flex flex-col items-center justify-center rounded-full">
+                <span className="text-secondary text-xs font-bold uppercase tracking-wider">
+                  {subject}
+                </span>
+                <span className="font-display text-primary mt-1 text-4xl font-extrabold tabular-nums">
+                  {formatTimer(elapsedSeconds)}
+                </span>
+                <span
+                  className={`mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                    running ? 'text-emerald-500' : 'text-amber-500'
+                  }`}
+                >
+                  {running && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />}
+                  {running ? 'Heartbeat Active' : 'Paused'}
+                </span>
+              </div>
             </div>
-          </div>
 
           <p className="text-secondary max-w-xs text-xs">
             {goalText.trim() || 'Stay focused for one honest block — then drop quick proof for the squad.'}
@@ -369,8 +411,9 @@ export function FocusStudio({
               Finish & Post Proof
             </button>
           </div>
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {step === 'checkout' && (
         <div className="space-y-4 p-5">

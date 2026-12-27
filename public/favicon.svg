@@ -1,14 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="ig" x1="8" y1="56" x2="56" y2="8" gradientUnits="userSpaceOnUse">
+    <linearGradient id="vouch-ig" x1="6" y1="58" x2="58" y2="6" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#feda75"/>
       <stop offset="28%" stop-color="#fa7e1e"/>
       <stop offset="56%" stop-color="#d62976"/>
       <stop offset="82%" stop-color="#962fbf"/>
       <stop offset="100%" stop-color="#4f5bd5"/>
     </linearGradient>
+    <linearGradient id="vouch-sheen" x1="12" y1="6" x2="52" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#ig)"/>
-  <circle cx="32" cy="32" r="14" stroke="#ffffff" stroke-width="5"/>
-  <path d="M26 32.5L30.2 36.7L38.8 27.5" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="4" y="4" width="56" height="56" rx="17" fill="url(#vouch-ig)"/>
+  <rect x="4" y="4" width="56" height="56" rx="17" fill="url(#vouch-sheen)"/>
+  <!-- Geometric V transitioning into a verified checkmark -->
+  <path
+    d="M17.5 23.5L28.2 42.2C28.8 43.3 30.4 43.4 31.1 42.3L47.5 19.5"
+    stroke="#ffffff"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Subtle spark dot completing the proof seal -->
+  <circle cx="48" cy="12.5" r="2.8" fill="#ffffff" fill-opacity="0.9"/>
 </svg>

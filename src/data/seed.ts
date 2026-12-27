@@ -3,7 +3,7 @@ import type { ActivityItem, Member, Receipt, SquadConfig } from '../types';
 export const INITIAL_SQUAD: SquadConfig = {
   id: 'sq-late-night-cs-bio',
   name: 'Late Night Lab & Lib',
-  inviteCode: 'LOCK-2026',
+  inviteCode: 'VOUCH-12',
   maxMembers: 12,
   dailyCapMinutes: 360, // 6h healthy daily cap
   weeklyCoopTargetPts: 9800,

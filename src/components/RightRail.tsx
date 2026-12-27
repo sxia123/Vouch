@@ -44,9 +44,9 @@ export function RightRail({
         <button
           type="button"
           onClick={onStartFocus}
-          className="text-xs font-bold text-[#0095f6] hover:text-[#1877f2]"
+          className="text-xs font-bold text-[#0095f6] transition hover:text-[#1877f2] active:scale-95"
         >
-          Lock In
+          Drop Proof
         </button>
       </div>
 
@@ -62,7 +62,10 @@ export function RightRail({
           </span>
         </div>
         <div className="bg-elevated mt-2.5 h-2 w-full overflow-hidden rounded-full">
-          <div className="ig-btn-gradient h-full rounded-full" style={{ width: `${coopPct}%` }} />
+          <div
+            className="ig-btn-gradient bar-shimmer h-full rounded-full transition-all duration-700"
+            style={{ width: `${coopPct}%` }}
+          />
         </div>
         <div className="mt-1.5 flex items-center justify-between text-[11px]">
           <span className="text-secondary font-medium">
@@ -153,7 +156,7 @@ export function RightRail({
       )}
 
       <p className="text-muted text-[10px] leading-relaxed">
-        LockedIn · Anti-procrastination squad prototype · Built with Vite, React, TypeScript & Vercel.
+        Vouch · No-cap study proof for small friend squads · Built with Vite, React, TypeScript & Vercel.
       </p>
     </aside>
   );

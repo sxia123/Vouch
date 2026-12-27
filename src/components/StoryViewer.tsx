@@ -31,6 +31,7 @@ export function StoryViewer({
   const [currentIndex, setCurrentIndex] = useState(startIdx);
   const [paused, setPaused] = useState(false);
   const [replyText, setReplyText] = useState('');
+  const [floatingEmoji, setFloatingEmoji] = useState<{ emoji: string; key: number } | null>(null);
 
   const activeMember = storyQueue[currentIndex];
   const latestReceipt = receipts.find((r) => r.authorId === activeMember?.id);
@@ -212,13 +213,24 @@ export function StoryViewer({
 
         {/* Bottom reply + quick reactions */}
         <div className="relative z-10 space-y-3 p-4">
+          {floatingEmoji && (
+            <span
+              key={floatingEmoji.key}
+              className="animate-emoji-float pointer-events-none absolute -top-4 left-1/2 text-5xl drop-shadow-lg"
+            >
+              {floatingEmoji.emoji}
+            </span>
+          )}
           <div className="flex justify-center gap-3">
             {QUICK_EMOJIS.map((emoji) => (
               <button
                 key={emoji}
                 type="button"
-                onClick={() => onSendReaction(activeMember.id, emoji, latestReceipt?.id)}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-lg transition hover:scale-110 hover:bg-white/30 active:scale-95"
+                onClick={() => {
+                  setFloatingEmoji({ emoji, key: Date.now() });
+                  onSendReaction(activeMember.id, emoji, latestReceipt?.id);
+                }}
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-lg transition duration-150 hover:scale-125 hover:bg-white/30 active:scale-90"
               >
                 {emoji}
               </button>
