@@ -27,11 +27,13 @@ export function ProofCanvas({
           alt={visual.title}
           className="h-full w-full object-cover"
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090b]/80 via-[#09090b]/30 to-transparent p-4">
-          <div className="flex items-center justify-between gap-2 text-white">
-            <span className="truncate text-xs font-semibold tracking-[-0.01em]">{visual.title}</span>
-            <span className="shrink-0 rounded-full border border-white/15 bg-[#09090b]/45 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums backdrop-blur-sm">
-              {durationMinutes}m · +{awardedPts} pts
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090b]/80 via-[#09090b]/30 to-transparent p-3 sm:p-4">
+          <div className="flex min-w-0 items-center justify-between gap-2 text-white">
+            <span className="font-display min-w-0 truncate text-xs font-bold tracking-[-0.02em] sm:text-sm">
+              {visual.title}
+            </span>
+            <span className="shrink-0 rounded-full border border-white/15 bg-[#09090b]/50 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tabular-nums backdrop-blur-sm sm:px-2.5">
+              {compact ? `+${awardedPts}` : `${durationMinutes}M · +${awardedPts} PTS`}
             </span>
           </div>
         </div>
@@ -75,27 +77,30 @@ export function ProofCanvas({
       )}
 
       {/* Top metadata bar */}
-      <div className="relative z-10 flex items-center justify-between gap-2">
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${theme.badge}`}>
-          {theme.icon}
-          <span>{subject}</span>
+      <div className="relative z-10 flex min-w-0 items-center justify-between gap-2">
+        <span
+          className={`inline-flex min-w-0 max-w-[68%] items-center gap-1.5 rounded-full px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] sm:px-2.5 ${theme.badge}`}
+          title={subject}
+        >
+          <span className="shrink-0">{theme.icon}</span>
+          <span className="truncate">{subject}</span>
         </span>
-        <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums ${theme.pill}`}>
-          {durationMinutes}m{wasCapped ? ' (capped)' : ''}
+        <span className={`shrink-0 rounded-full px-2 py-1 font-mono text-[10px] font-semibold uppercase tabular-nums sm:px-2.5 ${theme.pill}`}>
+          {durationMinutes}M{wasCapped && !compact ? ' · CAP' : ''}
         </span>
       </div>
 
       {/* Main proof artifact content */}
-      <div className="relative z-10 my-auto py-4">
+      <div className="relative z-10 my-auto min-w-0 py-3 sm:py-4">
         <h3
-          className={`font-display font-bold tracking-[-0.03em] ${
-            compact ? 'text-sm leading-snug' : 'text-xl sm:text-2xl leading-[1.15]'
+          className={`font-display break-words font-extrabold tracking-[-0.035em] ${
+            compact ? 'line-clamp-3 text-xs leading-snug sm:text-sm' : 'line-clamp-2 text-xl sm:text-[26px] leading-[1.12]'
           } ${theme.title}`}
         >
           {visual.title}
         </h3>
         {!compact && (
-          <p className={`mt-1.5 text-xs font-normal leading-[1.5] ${theme.subtitle}`}>
+          <p className={`mt-1.5 truncate font-mono text-[11px] font-medium uppercase tracking-[0.04em] leading-[1.5] ${theme.subtitle}`}>
             {visual.subtitle}
           </p>
         )}
@@ -105,7 +110,7 @@ export function ProofCanvas({
             {visual.snippets.slice(0, 3).map((line, i) => (
               <div
                 key={i}
-                className={`flex items-start gap-2.5 text-xs leading-[1.55] sm:text-[13px] ${
+                className={`flex min-w-0 items-start gap-2.5 text-xs leading-[1.55] sm:text-[13px] ${
                   visual.style === 'code' ? 'font-mono' : 'font-medium'
                 } ${theme.line}`}
               >
@@ -113,7 +118,7 @@ export function ProofCanvas({
                   className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{ backgroundColor: visual.accentColor }}
                 />
-                <span>{line}</span>
+                <span className="min-w-0 break-words line-clamp-2">{line}</span>
               </div>
             ))}
           </div>
@@ -121,13 +126,13 @@ export function ProofCanvas({
       </div>
 
       {/* Bottom score stamp */}
-      <div className="relative z-10 flex items-center justify-between gap-2">
-        <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${theme.subtitle}`}>
-          <CheckCircle2 className="h-3.5 w-3.5" style={{ color: visual.accentColor }} />
-          Proof Snapshot
+      <div className="relative z-10 flex min-w-0 items-center justify-between gap-2">
+        <span className={`inline-flex min-w-0 items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] ${theme.subtitle}`}>
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: visual.accentColor }} />
+          <span className="truncate">{compact ? 'Receipt' : 'Proof Receipt'}</span>
         </span>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${theme.stamp}`}>
-          +{awardedPts} pts
+        <span className={`shrink-0 rounded-full px-2 py-1 font-mono text-[10px] font-bold tabular-nums sm:px-2.5 sm:text-[11px] ${theme.stamp}`}>
+          +{awardedPts} PTS
         </span>
       </div>
     </div>

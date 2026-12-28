@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, Send, Users, X, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Pause, Play, Send, X } from 'lucide-react';
 import type { Member, Receipt } from '../types';
 import { Avatar } from './Avatar';
+import { VouchEmoji, type VouchEmojiName } from './VouchEmoji';
 
 interface StoryViewerProps {
   members: Member[];
@@ -13,7 +14,12 @@ interface StoryViewerProps {
   onJoinBlock?: (member: Member) => void;
 }
 
-const QUICK_EMOJIS = ['🔥', '💯', '👏', '🧢'];
+const QUICK_REACTIONS: { name: VouchEmojiName; emoji: string; label: string }[] = [
+  { name: 'fire', emoji: '🔥', label: 'Fire reaction' },
+  { name: 'hundred', emoji: '💯', label: '100 reaction' },
+  { name: 'clap', emoji: '👏', label: 'Clap reaction' },
+  { name: 'cap', emoji: '🧢', label: 'Call Cap?' },
+];
 const STORY_DURATION_MS = 6000;
 
 export function StoryViewer({
@@ -33,41 +39,115 @@ export function StoryViewer({
   const [currentIndex, setCurrentIndex] = useState(startIdx);
   const [paused, setPaused] = useState(false);
   const [replyText, setReplyText] = useState('');
-  const [floatingEmoji, setFloatingEmoji] = useState<{ emoji: string; key: number } | null>(null);
+  const [floatingReaction, setFloatingReaction] = useState<{ name: VouchEmojiName; key: number } | null>(null);
+  const [progressPct, setProgressPct] = useState(0);
+  const [activeTransitionMs, setActiveTransitionMs] = useState(0);
 
-  const activeMember = storyQueue[currentIndex];
-  const latestReceipt = receipts.find((r) => r.authorId === activeMember?.id);
+  const remainingMsRef = useRef(STORY_DURATION_MS);
+  const startedAtRef = useRef<number | null>(null);
 
+  const safeIndex = storyQueue.length === 0 ? -1 : Math.min(currentIndex, storyQueue.length - 1);
+  const activeMember = safeIndex >= 0 ? storyQueue[safeIndex] : undefined;
+  const latestReceipt = activeMember
+    ? receipts.find((r) => r.authorId === activeMember.id)
+    : undefined;
+
+  // Auto-close cleanly if the story queue becomes empty
   useEffect(() => {
-    if (paused) return;
+    if (storyQueue.length === 0) {
+      onClose();
+    } else if (currentIndex >= storyQueue.length) {
+      setCurrentIndex(storyQueue.length - 1);
+    }
+  }, [storyQueue.length, currentIndex, onClose]);
+
+  // Reset progress & draft reply when switching stories
+  useEffect(() => {
+    remainingMsRef.current = STORY_DURATION_MS;
+    startedAtRef.current = null;
+    setActiveTransitionMs(0);
+    setProgressPct(0);
+    setReplyText('');
+  }, [safeIndex]);
+
+  // Track exact elapsed time across pause/resume so progress bar never jumps or resets
+  useEffect(() => {
+    if (!activeMember) return;
+    if (paused) {
+      if (startedAtRef.current !== null) {
+        const elapsed = Date.now() - startedAtRef.current;
+        const nextRemaining = Math.max(0, remainingMsRef.current - elapsed);
+        remainingMsRef.current = nextRemaining;
+        startedAtRef.current = null;
+        setActiveTransitionMs(0);
+        setProgressPct(
+          Math.min(100, Math.round(((STORY_DURATION_MS - nextRemaining) / STORY_DURATION_MS) * 1000) / 10)
+        );
+      }
+      return;
+    }
+
+    const remaining = Math.max(50, remainingMsRef.current);
+    const startPct = Math.min(
+      100,
+      Math.max(0, Math.round(((STORY_DURATION_MS - remaining) / STORY_DURATION_MS) * 1000) / 10)
+    );
+    setActiveTransitionMs(0);
+    setProgressPct(startPct);
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setActiveTransitionMs(remaining);
+        setProgressPct(100);
+      });
+    });
+
+    startedAtRef.current = Date.now();
     const timer = window.setTimeout(() => {
-      if (currentIndex < storyQueue.length - 1) {
-        setCurrentIndex((i) => i + 1);
+      remainingMsRef.current = 0;
+      startedAtRef.current = null;
+      if (safeIndex < storyQueue.length - 1) {
+        setCurrentIndex((i) => Math.min(i + 1, storyQueue.length - 1));
       } else {
         onClose();
       }
-    }, STORY_DURATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [currentIndex, paused, storyQueue.length, onClose]);
+    }, remaining);
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+      if (startedAtRef.current !== null) {
+        const elapsed = Date.now() - startedAtRef.current;
+        remainingMsRef.current = Math.max(0, remainingMsRef.current - elapsed);
+        startedAtRef.current = null;
+      }
+    };
+  }, [activeMember, safeIndex, paused, storyQueue.length, onClose]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowRight' && currentIndex < storyQueue.length - 1) setCurrentIndex((i) => i + 1);
-      if (e.key === 'ArrowLeft' && currentIndex > 0) setCurrentIndex((i) => i - 1);
+      if (e.key === 'ArrowRight' && safeIndex < storyQueue.length - 1) {
+        setCurrentIndex((i) => Math.min(i + 1, storyQueue.length - 1));
+      }
+      if (e.key === 'ArrowLeft' && safeIndex > 0) {
+        setCurrentIndex((i) => Math.max(i - 1, 0));
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [currentIndex, storyQueue.length, onClose]);
+  }, [safeIndex, storyQueue.length, onClose]);
 
   if (!activeMember) return null;
 
   const goPrev = () => {
-    if (currentIndex > 0) setCurrentIndex((i) => i - 1);
+    if (safeIndex > 0) setCurrentIndex((i) => Math.max(i - 1, 0));
   };
   const goNext = () => {
-    if (currentIndex < storyQueue.length - 1) {
-      setCurrentIndex((i) => i + 1);
+    if (safeIndex < storyQueue.length - 1) {
+      setCurrentIndex((i) => Math.min(i + 1, storyQueue.length - 1));
     } else {
       onClose();
     }
@@ -75,7 +155,7 @@ export function StoryViewer({
 
   const handleReplySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = replyText.trim();
+    const cleaned = replyText.trim().slice(0, 500);
     if (!cleaned || !latestReceipt) return;
     onSendReply(latestReceipt.id, cleaned);
     setReplyText('');
@@ -116,16 +196,15 @@ export function StoryViewer({
           <div className="mb-4 flex gap-1.5">
             {storyQueue.map((item, idx) => (
               <div key={item.id} className="h-[2px] flex-1 overflow-hidden rounded-full bg-white/25">
-                {idx < currentIndex && <div className="h-full w-full bg-white" />}
-                {idx === currentIndex && (
+                {idx < safeIndex && <div className="h-full w-full bg-white" />}
+                {idx === safeIndex && (
                   <div
-                    key={`${activeMember.id}-${paused ? 'p' : 'r'}`}
                     className="h-full bg-white"
-                    style={
-                      paused
-                        ? { width: '50%' }
-                        : { animation: `story-progress ${STORY_DURATION_MS}ms linear forwards` }
-                    }
+                    style={{
+                      width: `${progressPct}%`,
+                      transition:
+                        activeTransitionMs > 0 ? `width ${activeTransitionMs}ms linear` : 'none',
+                    }}
                   />
                 )}
               </div>
@@ -139,14 +218,14 @@ export function StoryViewer({
                 <div className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.015em] text-white">
                   <span>{activeMember.username}</span>
                   {activeMember.isLive && (
-                    <span className="rounded bg-rose-500 px-1.5 py-[1px] text-[9px] font-bold uppercase tracking-wider">
+                    <span className="rounded bg-rose-500 px-1.5 py-[1px] font-mono text-[9px] font-bold uppercase tracking-wider">
                       Live
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] tabular-nums text-white/75">
+                <p className="font-mono text-[11px] tabular-nums text-white/75">
                   {activeMember.isLive
-                    ? `Focusing on ${activeMember.liveSubject} · ${activeMember.liveMinutes}m`
+                    ? `${activeMember.liveSubject} · ${activeMember.liveMinutes}m`
                     : latestReceipt?.createdAtLabel ?? activeMember.major}
                 </p>
               </div>
@@ -182,48 +261,53 @@ export function StoryViewer({
           <div className="pointer-events-auto relative z-20 w-full max-w-[304px] rounded-2xl border border-white/15 bg-[#111113]/65 p-6 text-white backdrop-blur-md">
             {activeMember.isLive ? (
               <>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white/95">
-                  <Zap className="h-3 w-3 text-rose-400" /> In Deep Work
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-white/95">
+                  <VouchEmoji name="spark" size={13} active /> In Deep Work
                 </span>
-                <h3 className="font-display mt-4 text-2xl font-bold tracking-[-0.03em] leading-tight">
+                <h3 className="font-display mt-4 text-2xl font-extrabold tracking-[-0.03em] leading-tight">
                   {activeMember.liveSubject}
                 </h3>
-                <p className="mt-2 text-sm leading-[1.55] tabular-nums text-white/75">
-                  {activeMember.liveMinutes}m into current block · {activeMember.streakDays}d streak
+                <p className="mt-2 font-mono text-xs leading-[1.55] tabular-nums text-white/75">
+                  {activeMember.liveMinutes}m in block · {activeMember.streakDays}d streak
                 </p>
                 {onJoinBlock && (
                   <button
                     type="button"
-                    onClick={() => onJoinBlock(activeMember)}
-                    className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-white px-4 py-2.5 text-xs font-semibold text-[#09090b] transition-all duration-150 ease-out hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98]"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onJoinBlock(activeMember);
+                    }}
+                    className="btn-stamp mt-6 w-full justify-center gap-2 border-white/25 bg-white py-2.5 text-xs font-bold text-[#09090b] hover:bg-zinc-100 dark:bg-white dark:text-[#09090b]"
                   >
-                    <Users className="h-3.5 w-3.5 text-[#09090b]" />
-                    <span className="tabular-nums">Join Block (+10% Co-Op)</span>
+                    <VouchEmoji name="coop" size={14} active />
+                    <span className="tabular-nums">Join Block · +10% Co-Op</span>
                   </button>
                 )}
               </>
             ) : latestReceipt ? (
               <>
-                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-medium tabular-nums text-white/90">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-3 py-1 font-mono text-[11px] font-medium tabular-nums text-white/90">
                   {latestReceipt.subject} · {latestReceipt.durationMinutes}m
                 </span>
-                <h3 className="font-display mt-4 text-xl font-bold tracking-[-0.03em] leading-snug">
+                <h3 className="font-display mt-4 text-xl font-extrabold tracking-[-0.03em] leading-snug">
                   {latestReceipt.visual.title}
                 </h3>
                 <p className="mt-2 text-sm leading-[1.55] text-white/85">
                   &ldquo;{latestReceipt.recapText}&rdquo;
                 </p>
-                <div className="mt-4 inline-flex rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-xs font-semibold tabular-nums text-emerald-300">
-                  +{latestReceipt.awardedPts} pts verified
+                <div className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 font-mono text-xs font-semibold tabular-nums text-emerald-300">
+                  <VouchEmoji name="vouch" size={13} active />
+                  +{latestReceipt.awardedPts} PTS
                 </div>
               </>
             ) : (
               <>
-                <h3 className="font-display text-xl font-bold tracking-[-0.03em]">
+                <h3 className="font-display text-xl font-extrabold tracking-[-0.03em]">
                   {activeMember.displayName}
                 </h3>
                 <p className="mt-2 text-sm leading-[1.55] text-white/80">{activeMember.bio}</p>
-                <p className="mt-4 text-xs font-medium tabular-nums text-white/75">
+                <p className="mt-4 inline-flex items-center gap-1.5 font-mono text-xs font-medium tabular-nums text-white/75">
+                  <VouchEmoji name="fire" size={14} active />
                   {activeMember.streakDays}-day streak
                 </p>
               </>
@@ -233,26 +317,27 @@ export function StoryViewer({
 
         {/* Bottom reply + quick reactions */}
         <div className="relative z-10 space-y-4 p-4">
-          {floatingEmoji && (
+          {floatingReaction && (
             <span
-              key={floatingEmoji.key}
-              className="animate-emoji-float pointer-events-none absolute -top-4 left-1/2 text-5xl"
+              key={floatingReaction.key}
+              className="animate-emoji-float pointer-events-none absolute -top-6 left-1/2 flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-[#111113]/85 backdrop-blur-md"
             >
-              {floatingEmoji.emoji}
+              <VouchEmoji name={floatingReaction.name} size={30} active />
             </span>
           )}
           <div className="flex justify-center gap-2">
-            {QUICK_EMOJIS.map((emoji) => (
+            {QUICK_REACTIONS.map((item) => (
               <button
-                key={emoji}
+                key={item.name}
                 type="button"
+                aria-label={item.label}
                 onClick={() => {
-                  setFloatingEmoji({ emoji, key: Date.now() });
-                  onSendReaction(activeMember.id, emoji, latestReceipt?.id);
+                  setFloatingReaction({ name: item.name, key: Date.now() });
+                  onSendReaction(activeMember.id, item.emoji, latestReceipt?.id);
                 }}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-lg transition-all duration-150 ease-out hover:scale-110 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-95"
+                className="reaction-pill h-10 w-10 border-white/15 bg-white/12 p-0 text-white backdrop-blur-sm hover:scale-105 hover:bg-white/22 dark:border-white/15 dark:bg-white/12 dark:hover:bg-white/22"
               >
-                {emoji}
+                <VouchEmoji name={item.name} size={20} active />
               </button>
             ))}
           </div>
@@ -260,12 +345,18 @@ export function StoryViewer({
           <form onSubmit={handleReplySubmit} className="flex items-center gap-2">
             <input
               type="text"
+              maxLength={500}
+              disabled={!latestReceipt}
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
               onFocus={() => setPaused(true)}
               onBlur={() => setPaused(false)}
-              placeholder={latestReceipt ? `Reply to ${activeMember.username}...` : 'Send a cheer...'}
-              className="flex-1 rounded-full border border-white/20 bg-[#09090b]/45 px-4 py-2 text-sm text-white placeholder-white/60 outline-none backdrop-blur-sm transition-colors duration-150 ease-out focus:border-white/50 focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+              placeholder={
+                latestReceipt
+                  ? `Reply to ${activeMember.username}...`
+                  : 'No receipt yet — tap a reaction!'
+              }
+              className="flex-1 rounded-full border border-white/20 bg-[#09090b]/45 px-4 py-2 text-sm text-white placeholder-white/60 outline-none backdrop-blur-sm transition-colors duration-150 ease-out focus:border-white/50 focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:cursor-not-allowed disabled:opacity-60"
             />
             <button
               type="submit"
@@ -279,7 +370,7 @@ export function StoryViewer({
         </div>
       </div>
 
-      {currentIndex < storyQueue.length - 1 && (
+      {safeIndex < storyQueue.length - 1 && (
         <button
           type="button"
           onClick={goNext}

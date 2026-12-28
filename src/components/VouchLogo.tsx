@@ -104,12 +104,12 @@ export function VouchWordmark({
     <div className="inline-flex items-center gap-2.5">
       <VouchLogoMark size={markSize} />
       <div className={hideTextClass}>
-        <span className="font-display text-primary block text-[21px] font-extrabold leading-none tracking-[-0.035em]">
+        <span className="font-display text-primary block text-[22px] font-extrabold leading-none tracking-[-0.04em]">
           Vouch
         </span>
         {showTagline && (
-          <span className="text-muted mt-0.5 block text-[10px] font-medium tracking-[0.01em]">
-            No-cap study proof
+          <span className="font-mono text-muted mt-0.5 block text-[10px] font-medium uppercase tracking-[0.04em]">
+            No-cap proof
           </span>
         )}
       </div>

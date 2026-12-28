@@ -218,14 +218,20 @@ function sanitizeReceipt(raw: unknown): Receipt | null {
       ? (raw.proofType as ProofType)
       : 'honor_only';
 
+  const durationMinutes = Math.round(clampNumber(raw.durationMinutes, 0, 720, 0));
+  const billableMinutes = Math.min(
+    durationMinutes,
+    Math.round(clampNumber(raw.billableMinutes, 0, 480, 0))
+  );
+
   return {
     id,
     authorId,
     subject: clampString(raw.subject, 80, 'Study'),
     goalText: clampString(raw.goalText, 240),
     recapText: clampString(raw.recapText, 1000),
-    durationMinutes: Math.round(clampNumber(raw.durationMinutes, 0, 720, 0)),
-    billableMinutes: Math.round(clampNumber(raw.billableMinutes, 0, 720, 0)),
+    durationMinutes,
+    billableMinutes,
     wasCapped: raw.wasCapped === true,
     awardedPts: Math.round(clampNumber(raw.awardedPts, 0, 2000, 0)),
     proofType,
@@ -292,7 +298,7 @@ export function sanitizeAppState(raw: unknown): AppState | null {
     inviteCode: clampString(raw.squad.inviteCode, 24).trim() || 'VOUCH-0000',
     maxMembers: Math.round(clampNumber(raw.squad.maxMembers, 2, 12, 12)),
     dailyCapMinutes: Math.round(clampNumber(raw.squad.dailyCapMinutes, 360, 480, 360)),
-    weeklyCoopTargetPts: Math.round(clampNumber(raw.squad.weeklyCoopTargetPts, 0, 100000, 1200)),
+    weeklyCoopTargetPts: Math.round(clampNumber(raw.squad.weeklyCoopTargetPts, 100, 100000, 1200)),
   };
 
   const members: Member[] = [];

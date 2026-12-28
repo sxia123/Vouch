@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Clock, Loader2, ShieldAlert, Trash2, X } from 'lucide-react';
+import { Camera, CheckCircle2, Clock, Loader2, Trash2, X } from 'lucide-react';
 import type { Receipt } from '../types';
 import { compressProofImage, isSafePhotoUrl } from '../lib/image';
+import { VouchEmoji } from './VouchEmoji';
 
 export interface CapResolveModalProps {
   receipt: Receipt;
@@ -17,6 +18,28 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const submitLockRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    submitLockRef.current = false;
+    setNote('');
+    setPhotoDataUrl(undefined);
+    setFileName(null);
+    setPhotoMeta(null);
+    setError(null);
+    setCompressing(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, [receipt.id]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -38,6 +61,12 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
     setCompressing(true);
     try {
       const result = await compressProofImage(file);
+      if (!mountedRef.current) return;
+      if (!isSafePhotoUrl(result.dataUrl)) {
+        setError('Unsupported image format. Pick a JPG, PNG, or WebP photo.');
+        event.target.value = '';
+        return;
+      }
       const savedKB = Math.max(0, Math.round((result.originalKB - result.compressedKB) * 10) / 10);
       setPhotoDataUrl(result.dataUrl);
       setFileName(file.name);
@@ -47,12 +76,16 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
           : `${result.compressedKB} KB`
       );
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Could not process that image. Try another photo.'
-      );
+      if (mountedRef.current) {
+        setError(
+          err instanceof Error ? err.message : 'Could not process that image. Try another photo.'
+        );
+      }
       event.target.value = '';
     } finally {
-      setCompressing(false);
+      if (mountedRef.current) {
+        setCompressing(false);
+      }
     }
   };
 
@@ -68,7 +101,8 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || compressing || submitLockRef.current) return;
+    submitLockRef.current = true;
     onResolve(receipt.id, note.trim(), safePhotoUrl);
   };
 
@@ -87,17 +121,17 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
         {/* Header */}
         <div className="border-hairline flex items-center justify-between border-b px-6 py-4">
           <div className="flex items-center gap-3">
-            <span className="bg-elevated border-hairline text-secondary flex h-8 w-8 items-center justify-center rounded-full border">
-              <ShieldAlert className="h-4 w-4 text-amber-500" />
+            <span className="bg-elevated border-hairline flex h-9 w-9 items-center justify-center rounded-full border">
+              <VouchEmoji name="cap" size={18} active />
             </span>
             <div>
-              <h2 className="font-display text-base font-bold leading-tight tracking-[-0.025em]">
+              <h2 className="font-display text-base font-extrabold leading-tight tracking-[-0.03em]">
                 Resolve Cap?
               </h2>
-              <p className="text-muted text-[11px] font-medium tabular-nums">
+              <p className="font-mono text-muted text-[11px] font-medium tabular-nums">
                 {challengerCount === 1
-                  ? '1 squadmate playfully called Cap?'
-                  : `${challengerCount} squadmates playfully called Cap?`}
+                  ? '1 playful Cap? check'
+                  : `${challengerCount} playful Cap? checks`}
               </p>
             </div>
           </div>
@@ -106,7 +140,7 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
             type="button"
             onClick={onClose}
             aria-label="Close Cap resolve modal"
-            className="text-secondary hover:bg-elevated hover:text-primary flex h-8 w-8 items-center justify-center rounded-full transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+            className="btn-ghost h-8 w-8 rounded-full p-0"
           >
             <X className="h-4 w-4" />
           </button>
@@ -117,10 +151,10 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
           {/* Receipt summary */}
           <div className="bg-elevated border-hairline space-y-2 rounded-2xl border p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-primary truncate text-sm font-semibold tracking-[-0.015em]">
+              <span className="font-display text-primary truncate text-sm font-bold tracking-[-0.02em]">
                 {receipt.subject}
               </span>
-              <span className="text-secondary inline-flex shrink-0 items-center gap-1 text-xs font-medium tabular-nums">
+              <span className="font-mono text-secondary inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums">
                 <Clock className="h-3 w-3" /> {receipt.durationMinutes}m · +{receipt.awardedPts}{' '}
                 pts
               </span>
@@ -129,11 +163,13 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
               &ldquo;{receipt.recapText}&rdquo;
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="bg-surface border-hairline text-primary inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums">
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+              <span className="chip-stamp inline-flex items-center gap-1.5">
+                <VouchEmoji name="cap" size={12} active />
                 {challengerCount} challenger{challengerCount === 1 ? '' : 's'}
               </span>
-              <span className="text-muted text-[11px] tabular-nums">{receipt.createdAtLabel}</span>
+              <span className="font-mono text-muted text-[11px] tabular-nums">
+                {receipt.createdAtLabel}
+              </span>
             </div>
           </div>
 
@@ -144,7 +180,9 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
                 <label htmlFor="cap-clarify-note" className="text-secondary text-xs font-medium">
                   Quick 1-sentence clarification
                 </label>
-                <span className="text-muted text-[11px] tabular-nums">{note.length}/180</span>
+                <span className="font-mono text-muted text-[11px] tabular-nums">
+                  {note.length}/180
+                </span>
               </div>
               <textarea
                 id="cap-clarify-note"
@@ -184,7 +222,7 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
                         {fileName ?? 'Proof photo ready'}
                       </span>
                       {photoMeta && (
-                        <span className="text-secondary text-[11px] font-medium tabular-nums">
+                        <span className="font-mono text-secondary text-[10px] font-medium tabular-nums">
                           Compressed · {photoMeta}
                         </span>
                       )}
@@ -192,7 +230,7 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
                     <button
                       type="button"
                       onClick={handleRemovePhoto}
-                      className="text-secondary hover:bg-surface hover:text-primary inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                      className="btn-ghost shrink-0 px-2 py-1 text-[11px] font-semibold"
                     >
                       <Trash2 className="h-3 w-3" /> Remove
                     </button>
@@ -203,7 +241,7 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
                   type="button"
                   disabled={compressing}
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-hairline bg-elevated text-secondary hover:text-primary flex w-full items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm font-medium transition duration-150 ease-out hover:border-zinc-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-60 dark:hover:border-zinc-600"
+                  className="btn-secondary w-full border-dashed py-4"
                 >
                   {compressing ? (
                     <>
@@ -230,18 +268,10 @@ export function CapResolveModal({ receipt, onResolve, onClose }: CapResolveModal
 
           {/* Actions */}
           <div className="border-hairline flex items-center justify-end gap-2 border-t pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="border-hairline text-secondary hover:bg-elevated hover:text-primary rounded-xl border px-4 py-2.5 text-sm font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
-            >
+            <button type="button" onClick={onClose} className="btn-secondary">
               Not now
             </button>
-            <button
-              type="submit"
-              disabled={!canSubmit || compressing}
-              className="ig-btn-gradient inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition duration-150 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-            >
+            <button type="submit" disabled={!canSubmit || compressing} className="btn-primary px-5">
               <CheckCircle2 className="h-4 w-4" /> Clear Cap?
             </button>
           </div>

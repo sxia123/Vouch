@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -6,7 +6,6 @@ import {
   HardDrive,
   Loader2,
   ShieldCheck,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import type { Member, SquadConfig } from '../types';
@@ -26,6 +25,7 @@ import {
   updateProfileRemote,
 } from '../lib/sync';
 import { VouchLogoMark } from './VouchLogo';
+import { VouchEmoji } from './VouchEmoji';
 
 interface LiveOnboardingProps {
   onComplete: (initialState: AppState, isCloudSynced?: boolean) => void;
@@ -65,6 +65,13 @@ export function LiveOnboarding({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [allowLocalFallback, setAllowLocalFallback] = useState(false);
+  const submitLockRef = useRef(false);
+
+  useEffect(() => {
+    if (!normalizedInvite) return;
+    setJoinCode(normalizedInvite);
+    setSquadAction('join');
+  }, [normalizedInvite]);
 
   const sanitizedUsername = username
     .trim()
@@ -77,8 +84,8 @@ export function LiveOnboarding({
       setError('Enter your name to get started.');
       return;
     }
-    if (!sanitizedUsername) {
-      setError('Pick a short username (letters, numbers, dots, or underscores).');
+    if (sanitizedUsername.length < 2) {
+      setError('Pick a username of at least 2 letters, numbers, dots, or underscores.');
       return;
     }
     setError(null);
@@ -152,6 +159,7 @@ export function LiveOnboarding({
 
   const handleFinish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     setAllowLocalFallback(false);
 
     if (squadAction === 'create' && !squadName.trim()) {
@@ -164,10 +172,13 @@ export function LiveOnboarding({
     }
 
     if (!supabaseStatus.configured) {
+      submitLockRef.current = true;
+      setSubmitting(true);
       completeLocally();
       return;
     }
 
+    submitLockRef.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -221,6 +232,7 @@ export function LiveOnboarding({
 
       onComplete(stateRes.data, true);
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -239,7 +251,7 @@ export function LiveOnboarding({
             {supabaseStatus.configured ? 'ready for cloud sync.' : 'saved locally in your browser.'}
           </p>
           <div
-            className="bg-elevated border-hairline text-secondary mt-4 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium"
+            className="chip-stamp mt-4 inline-flex items-center gap-1.5"
             title={supabaseStatus.message}
           >
             {supabaseStatus.configured ? (
@@ -364,7 +376,7 @@ export function LiveOnboarding({
 
             <button
               type="submit"
-              className={`ig-btn-gradient inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white transition duration-150 ease-out hover:opacity-90 active:scale-[0.99] ${FOCUS_RING}`}
+              className="btn-primary w-full py-2.5 text-sm"
             >
               Continue to Squad <ArrowRight className="h-4 w-4" />
             </button>
@@ -377,6 +389,7 @@ export function LiveOnboarding({
                 onClick={() => {
                   setSquadAction('create');
                   setError(null);
+                  setAllowLocalFallback(false);
                 }}
                 className={`rounded-lg py-2 text-xs font-semibold transition duration-150 ease-out ${FOCUS_RING} ${
                   squadAction === 'create'
@@ -391,6 +404,7 @@ export function LiveOnboarding({
                 onClick={() => {
                   setSquadAction('join');
                   setError(null);
+                  setAllowLocalFallback(false);
                 }}
                 className={`rounded-lg py-2 text-xs font-semibold transition duration-150 ease-out ${FOCUS_RING} ${
                   squadAction === 'join'
@@ -429,13 +443,13 @@ export function LiveOnboarding({
                         key={mins}
                         type="button"
                         onClick={() => setDailyCapMinutes(mins)}
-                        className={`rounded-xl border py-2 text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
+                        className={`rounded-xl border py-2 font-mono text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
                           dailyCapMinutes === mins
-                            ? 'bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-900'
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
                             : 'border-hairline bg-elevated text-secondary hover:text-primary'
                         }`}
                       >
-                        {mins / 60} hrs/day
+                        {mins / 60}h/day
                       </button>
                     ))}
                   </div>
@@ -487,14 +501,14 @@ export function LiveOnboarding({
                 type="button"
                 disabled={submitting}
                 onClick={() => setStep('profile')}
-                className={`bg-elevated border-hairline text-primary rounded-xl border px-4 py-2.5 text-xs font-semibold transition duration-150 ease-out hover:border-zinc-400/50 disabled:opacity-50 ${FOCUS_RING}`}
+                className="btn-secondary px-4 py-2.5 text-xs"
               >
                 Back
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className={`ig-btn-gradient inline-flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white transition duration-150 ease-out hover:opacity-90 active:scale-[0.99] disabled:opacity-60 ${FOCUS_RING}`}
+                className="btn-primary flex-1 py-2.5 text-sm"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>
@@ -513,9 +527,9 @@ export function LiveOnboarding({
           <button
             type="button"
             onClick={onSwitchToDemo}
-            className={`text-secondary hover:text-primary inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition duration-150 ease-out ${FOCUS_RING}`}
+            className="btn-ghost text-secondary hover:text-primary px-3 py-1.5 text-xs font-medium"
           >
-            <Sparkles className="h-3.5 w-3.5 text-muted" />
+            <VouchEmoji name="spark" size={13} active />
             Preview with a sample squad in Demo Mode
           </button>
         </div>

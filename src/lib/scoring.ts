@@ -33,18 +33,25 @@ export interface SessionAwardResult {
   totalAwardedPts: number;
 }
 
+/** Converts a possibly NaN/Infinite/negative number into a finite non-negative value. */
+function toFiniteNonNeg(value: number, fallback = 0): number {
+  return Number.isFinite(value) ? Math.max(0, value) : fallback;
+}
+
 /**
  * Pure server-mirrored scoring formula (see ARCHITECTURE.md §4).
  * Extra minutes past the daily cap still save to personal stats,
  * but earn 0 leaderboard points.
  */
 export function calculateSessionAward(input: SessionAwardInput): SessionAwardResult {
-  const safeDuration = Math.max(1, Math.round(input.durationMinutes));
-  const remainingCap = Math.max(0, input.dailyCapMinutes - input.todayRawMinutesSoFar);
+  const safeDuration = Math.max(1, Math.round(toFiniteNonNeg(input.durationMinutes, 1)));
+  const safeTodayRaw = toFiniteNonNeg(input.todayRawMinutesSoFar, 0);
+  const safeDailyCap = toFiniteNonNeg(input.dailyCapMinutes, 0);
+  const remainingCap = Math.max(0, safeDailyCap - safeTodayRaw);
   const billableMinutes = Math.min(safeDuration, remainingCap);
   const wasCapped = billableMinutes < safeDuration;
 
-  const verificationMultiplier = VERIFICATION_MULTIPLIERS[input.proofType];
+  const verificationMultiplier = VERIFICATION_MULTIPLIERS[input.proofType] ?? 0.5;
   const basePts = Math.round(billableMinutes * verificationMultiplier);
   const ignitionBonusPts = input.startedFastBonus && billableMinutes > 0 ? IGNITION_BONUS_PTS : 0;
   const coopBonusPts = input.coopVerified && billableMinutes > 0 ? Math.round(basePts * 0.1) : 0;
@@ -71,18 +78,27 @@ export function calculateWeeklyLeaderboard(
   members: Member[],
   daysElapsedInWeek = 5
 ): LeaderboardEntry[] {
-  const elapsed = Math.max(1, Math.min(7, daysElapsedInWeek));
+  const safeDays = Number.isFinite(daysElapsedInWeek) ? daysElapsedInWeek : 5;
+  const elapsed = Math.max(1, Math.min(7, safeDays));
 
   const scored = members.map((member) => {
-    const baselineFloorMinutes = Math.max(BASELINE_FLOOR_MINUTES, member.baselineMinutesPerDay);
-    const currentWeekAvgMinutes = member.weekCappedMinutes / elapsed;
+    const baselineFloorMinutes = Math.max(
+      BASELINE_FLOOR_MINUTES,
+      toFiniteNonNeg(member.baselineMinutesPerDay, 0)
+    );
+    const weekCappedMinutes = toFiniteNonNeg(member.weekCappedMinutes, 0);
+    const weekBasePts = toFiniteNonNeg(member.weekBasePts, 0);
+    const weekFlatBonusPts = toFiniteNonNeg(member.weekFlatBonusPts, 0);
+    const daysActive = toFiniteNonNeg(member.daysActiveThisWeek, 0);
+
+    const currentWeekAvgMinutes = weekCappedMinutes / elapsed;
     const rawDelta = (currentWeekAvgMinutes - baselineFloorMinutes) / baselineFloorMinutes;
     const clampedDelta = Math.max(0, Math.min(MAX_IMPROVEMENT_BONUS, rawDelta));
-    const improvementBonusPts = Math.round(member.weekBasePts * clampedDelta);
-    const consistencyQualified = member.daysActiveThisWeek >= CONSISTENCY_MIN_DAYS;
+    const improvementBonusPts = Math.round(weekBasePts * clampedDelta);
+    const consistencyQualified = daysActive >= CONSISTENCY_MIN_DAYS;
     const totalPts =
-      member.weekBasePts +
-      member.weekFlatBonusPts +
+      weekBasePts +
+      weekFlatBonusPts +
       improvementBonusPts +
       (consistencyQualified ? CONSISTENCY_BONUS_PTS : 0);
 
@@ -104,7 +120,7 @@ export function calculateWeeklyLeaderboard(
 }
 
 export function formatMinutes(totalMinutes: number): string {
-  const rounded = Math.max(0, Math.round(totalMinutes));
+  const rounded = Math.round(toFiniteNonNeg(totalMinutes, 0));
   const hrs = Math.floor(rounded / 60);
   const mins = rounded % 60;
   if (hrs === 0) return `${mins}m`;
@@ -113,7 +129,7 @@ export function formatMinutes(totalMinutes: number): string {
 }
 
 export function formatTimer(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
+  const s = Math.floor(toFiniteNonNeg(totalSeconds, 0));
   const mins = Math.floor(s / 60);
   const secs = s % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;

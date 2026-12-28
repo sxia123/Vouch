@@ -1,9 +1,10 @@
-import { Bookmark, Flame, Grid3X3, Pencil, ShieldCheck, TrendingUp } from 'lucide-react';
-import { useState } from 'react';
+import { Bookmark, Grid3X3, Pencil, ShieldCheck, TrendingUp } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { LeaderboardEntry, Member, Receipt, SquadConfig } from '../types';
 import { formatMinutes } from '../lib/scoring';
 import { Avatar } from './Avatar';
 import { ProofCanvas } from './ProofCanvas';
+import { VouchEmoji } from './VouchEmoji';
 
 interface ProfileViewProps {
   member: Member;
@@ -30,14 +31,28 @@ export function ProfileView({
   onCopyInvite,
 }: ProfileViewProps) {
   const [gridTab, setGridTab] = useState<'posts' | 'saved'>('posts');
-  const [selectedReceipt, setSelectedReceipt] = useState<Receipt | null>(null);
+  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+
+  const selectedReceipt = selectedReceiptId
+    ? receipts.find((r) => r.id === selectedReceiptId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (!selectedReceipt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedReceiptId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedReceipt]);
 
   const myReceipts = receipts.filter((r) => r.authorId === member.id);
   const savedReceipts = receipts.filter((r) => r.bookmarked);
   const displayed = gridTab === 'posts' ? myReceipts : savedReceipts;
 
-  const capPct = Math.min(100, Math.round((member.todayRawMinutes / squad.dailyCapMinutes) * 100));
-  const maxDay = Math.max(squad.dailyCapMinutes, ...member.dailyHistory, 1);
+  const safeCap = Math.max(1, squad.dailyCapMinutes);
+  const capPct = Math.min(100, Math.max(0, Math.round((member.todayRawMinutes / safeCap) * 100)));
+  const maxDay = Math.max(safeCap, ...member.dailyHistory, 1);
 
   return (
     <div className="space-y-6 pb-8">
@@ -52,7 +67,7 @@ export function ProfileView({
                 {member.username}
               </h2>
               {entry && entry.improvementPct > 0 && (
-                <span className="bg-elevated border-hairline text-secondary inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums">
+                <span className="chip-stamp inline-flex items-center gap-1 tabular-nums">
                   <TrendingUp className="h-3 w-3 text-emerald-500" />+{entry.improvementPct}% comeback
                 </span>
               )}
@@ -60,20 +75,20 @@ export function ProfileView({
 
             <div className="flex gap-6 text-left">
               <div>
-                <p className="text-primary text-base font-bold tracking-[-0.02em] tabular-nums">
+                <p className="text-primary font-mono text-base font-bold tracking-[-0.02em] tabular-nums">
                   {member.sessionsCount}
                 </p>
                 <p className="text-muted text-xs">blocks</p>
               </div>
               <div>
-                <p className="text-primary inline-flex items-center gap-1 text-base font-bold tracking-[-0.02em] tabular-nums">
+                <p className="text-primary inline-flex items-center gap-1 font-mono text-base font-bold tracking-[-0.02em] tabular-nums">
                   {member.streakDays}
-                  <Flame className="h-3.5 w-3.5 text-orange-500" />
+                  <VouchEmoji name="fire" size={14} active />
                 </p>
                 <p className="text-muted text-xs">streak</p>
               </div>
               <div>
-                <p className="text-primary text-base font-bold tracking-[-0.02em] tabular-nums">
+                <p className="text-primary font-mono text-base font-bold tracking-[-0.02em] tabular-nums">
                   {entry ? entry.totalPts.toLocaleString() : member.weekBasePts.toLocaleString()}
                 </p>
                 <p className="text-muted text-xs">week pts</p>
@@ -94,24 +109,24 @@ export function ProfileView({
           <button
             type="button"
             onClick={onStartFocus}
-            className={`min-w-[140px] flex-1 rounded-lg bg-[#0095f6] px-4 py-2 text-xs font-semibold text-white transition duration-150 ease-out hover:bg-[#1877f2] active:scale-[0.98] ${FOCUS_RING}`}
+            className="btn-primary min-w-[140px] flex-1 text-xs"
           >
             Start Focus Block
           </button>
           <button
             type="button"
             onClick={onEditProfile}
-            className={`bg-elevated border-hairline text-primary inline-flex min-w-[120px] items-center justify-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-medium transition duration-150 ease-out hover:border-zinc-400/50 active:scale-[0.98] ${FOCUS_RING}`}
+            className="btn-secondary min-w-[120px] text-xs"
           >
-            <Pencil className="h-3.5 w-3.5 text-secondary" />
+            <Pencil className="text-secondary h-3.5 w-3.5" />
             Edit Profile
           </button>
           <button
             type="button"
             onClick={onCopyInvite}
-            className={`bg-elevated border-hairline text-primary min-w-[120px] flex-1 rounded-lg border px-4 py-2 text-xs font-medium tabular-nums transition duration-150 ease-out hover:border-zinc-400/50 active:scale-[0.98] ${FOCUS_RING}`}
+            className="btn-stamp min-w-[120px] flex-1 justify-center py-2 tabular-nums"
           >
-            Invite ({squad.inviteCode})
+            Invite · {squad.inviteCode}
           </button>
         </div>
 
@@ -122,7 +137,7 @@ export function ProfileView({
               <span className="text-secondary flex items-center gap-1.5 font-medium">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> Today&apos;s Cap
               </span>
-              <span className="text-primary font-semibold tabular-nums">
+              <span className="text-primary font-mono font-semibold tabular-nums">
                 {formatMinutes(member.todayRawMinutes)}{' '}
                 <span className="text-muted font-normal">/ {formatMinutes(squad.dailyCapMinutes)}</span>
               </span>
@@ -135,8 +150,8 @@ export function ProfileView({
                 style={{ width: `${capPct}%` }}
               />
             </div>
-            <p className="text-muted mt-2 text-[11px] tabular-nums">
-              14-day baseline floor: {formatMinutes(Math.max(60, member.baselineMinutesPerDay))}/day
+            <p className="text-muted mt-2 font-mono text-[11px] tabular-nums">
+              14d baseline: {formatMinutes(Math.max(60, member.baselineMinutesPerDay))}/day
             </p>
           </div>
 
@@ -154,7 +169,7 @@ export function ProfileView({
                     title={`${DAYS[idx]}: ${formatMinutes(mins)}`}
                   />
                 </div>
-                <span className="text-muted text-[10px] font-medium tabular-nums">{DAYS[idx]}</span>
+                <span className="text-muted font-mono text-[10px] font-medium tabular-nums">{DAYS[idx]}</span>
               </div>
             ))}
           </div>
@@ -200,7 +215,7 @@ export function ProfileView({
               <button
                 key={r.id}
                 type="button"
-                onClick={() => setSelectedReceipt(r)}
+                onClick={() => setSelectedReceiptId(r.id)}
                 className={`overflow-hidden rounded-sm transition duration-150 ease-out hover:opacity-90 sm:rounded-lg ${FOCUS_RING}`}
               >
                 <ProofCanvas
@@ -220,8 +235,11 @@ export function ProfileView({
       {/* Lightweight Receipt Preview Modal */}
       {selectedReceipt && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Receipt preview"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/80 p-4 backdrop-blur-sm"
-          onClick={() => setSelectedReceipt(null)}
+          onClick={() => setSelectedReceiptId(null)}
         >
           <div
             className="bg-surface border-hairline w-full max-w-md overflow-hidden rounded-2xl border shadow-2xl"
@@ -243,8 +261,8 @@ export function ProfileView({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedReceipt(null)}
-                className={`bg-elevated border-hairline text-primary w-full rounded-lg border py-2 text-xs font-semibold transition duration-150 ease-out hover:border-zinc-400/50 ${FOCUS_RING}`}
+                onClick={() => setSelectedReceiptId(null)}
+                className="btn-secondary w-full text-xs"
               >
                 Close
               </button>

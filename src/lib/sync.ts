@@ -349,22 +349,71 @@ export async function updateProfileRemote(updates: {
   if (!userId) return { data: null, error: 'You must be signed in to update your profile.' };
 
   const payload: Record<string, unknown> = {};
-  if (updates.displayName !== undefined) payload.display_name = updates.displayName.trim();
-  if (updates.username !== undefined) payload.username = updates.username.trim().toLowerCase();
-  if (updates.major !== undefined) payload.major = updates.major.trim();
-  if (updates.bio !== undefined) payload.bio = updates.bio.trim();
+  if (updates.displayName !== undefined) {
+    const cleanDisplay = updates.displayName.trim().slice(0, 60);
+    if (cleanDisplay) payload.display_name = cleanDisplay;
+  }
+  if (updates.username !== undefined) {
+    const cleanUsername = updates.username
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._]/g, '')
+      .slice(0, 40);
+    if (cleanUsername.length >= 2) payload.username = cleanUsername;
+  }
+  if (updates.major !== undefined) payload.major = updates.major.trim().slice(0, 80);
+  if (updates.bio !== undefined) payload.bio = updates.bio.trim().slice(0, 240);
   if (updates.avatarGradient !== undefined) payload.avatar_gradient = updates.avatarGradient;
-  if (updates.baselineMinutesPerDay !== undefined) {
-    payload.baseline_minutes_per_day = Math.max(0, Math.round(updates.baselineMinutesPerDay));
+  if (updates.baselineMinutesPerDay !== undefined && Number.isFinite(updates.baselineMinutesPerDay)) {
+    payload.baseline_minutes_per_day = Math.max(0, Math.min(720, Math.round(updates.baselineMinutesPerDay)));
   }
   if (updates.isLive !== undefined) payload.is_live = updates.isLive;
-  if (updates.liveSubject !== undefined) payload.live_subject = updates.liveSubject;
-  if (updates.liveMinutes !== undefined) payload.live_minutes = updates.liveMinutes;
+  if (updates.liveSubject !== undefined) {
+    payload.live_subject = updates.liveSubject ? updates.liveSubject.trim().slice(0, 80) : null;
+  }
+  if (updates.liveMinutes !== undefined) {
+    payload.live_minutes =
+      updates.liveMinutes !== null && Number.isFinite(updates.liveMinutes)
+        ? Math.max(0, Math.round(updates.liveMinutes))
+        : null;
+  }
 
   if (Object.keys(payload).length === 0) return { data: { userId }, error: null };
 
-  const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
-  if (error) return { data: null, error: error.message };
+  // Update first; if the profile row does not exist yet (e.g. missed auth trigger), upsert it.
+  const { data: updatedRow, error: updateError } = await supabase
+    .from('profiles')
+    .update(payload)
+    .eq('id', userId)
+    .select('id')
+    .maybeSingle();
+
+  if (updateError) return { data: null, error: updateError.message };
+  if (updatedRow) return { data: { userId }, error: null };
+
+  const suffix = userId.replace(/-/g, '').slice(0, 8);
+  const fallbackDisplay =
+    typeof payload.display_name === 'string' && payload.display_name
+      ? payload.display_name
+      : `Student ${suffix.slice(0, 4).toUpperCase()}`;
+  const fallbackUsername =
+    typeof payload.username === 'string' && payload.username.length >= 2
+      ? payload.username
+      : `user_${suffix}`;
+
+  const { error: upsertError } = await supabase
+    .from('profiles')
+    .upsert(
+      {
+        id: userId,
+        display_name: fallbackDisplay,
+        username: fallbackUsername,
+        ...payload,
+      },
+      { onConflict: 'id' }
+    );
+
+  if (upsertError) return { data: null, error: upsertError.message };
   return { data: { userId }, error: null };
 }
 
@@ -529,12 +578,17 @@ export async function fetchSquadStateRemote(
     );
     const signedUrlByPath = new Map<string, string>();
     if (photoPaths.length > 0) {
-      const { data: signedList } = await supabase.storage
+      const { data: signedList, error: signedErr } = await supabase.storage
         .from(PROOF_BUCKET)
         .createSignedUrls(photoPaths, SIGNED_URL_TTL_SECONDS);
-      if (signedList) {
+      if (!signedErr && signedList) {
         for (const entry of signedList) {
-          if (entry.path && isSafePhotoPath(entry.path) && isSafeRenderedPhotoUrl(entry.signedUrl)) {
+          if (
+            !entry.error &&
+            entry.path &&
+            isSafePhotoPath(entry.path) &&
+            isSafeRenderedPhotoUrl(entry.signedUrl)
+          ) {
             signedUrlByPath.set(entry.path, entry.signedUrl);
           }
         }
@@ -603,18 +657,23 @@ export async function fetchSquadStateRemote(
       if (Number.isNaN(ts.getTime()) || ts < weekStart) continue;
 
       const rollup = getRollup(session.user_id);
-      rollup.weekRawMinutes += session.active_minutes;
-      rollup.weekCappedMinutes += session.billable_minutes;
-      rollup.weekBasePts += session.base_pts;
-      rollup.weekFlatBonusPts += session.flat_bonus_pts;
+      const safeActive = Number.isFinite(session.active_minutes) ? Math.max(0, session.active_minutes) : 0;
+      const safeBillable = Number.isFinite(session.billable_minutes) ? Math.max(0, session.billable_minutes) : 0;
+      const safeBase = Number.isFinite(session.base_pts) ? Math.max(0, session.base_pts) : 0;
+      const safeFlat = Number.isFinite(session.flat_bonus_pts) ? Math.max(0, session.flat_bonus_pts) : 0;
+
+      rollup.weekRawMinutes += safeActive;
+      rollup.weekCappedMinutes += safeBillable;
+      rollup.weekBasePts += safeBase;
+      rollup.weekFlatBonusPts += safeFlat;
       rollup.sessionsCount += 1;
 
       const dayIdx = getWeekdayIndexUtc(ts);
-      rollup.dailyHistory[dayIdx] += session.active_minutes;
+      rollup.dailyHistory[dayIdx] += safeActive;
       rollup.activeDayKeys.add(`${ts.getUTCFullYear()}-${ts.getUTCMonth()}-${ts.getUTCDate()}`);
 
       if (isSameUtcDay(ts, now)) {
-        rollup.todayRawMinutes += session.active_minutes;
+        rollup.todayRawMinutes += safeActive;
       }
     }
 
@@ -744,7 +803,10 @@ export async function fetchSquadStateRemote(
         receiptId: comment.session_id,
       });
     }
-    for (const sm of memberRows.slice(-5)) {
+    const sortedJoins = [...memberRows].sort(
+      (a, b) => (Date.parse(a.joined_at) || 0) - (Date.parse(b.joined_at) || 0)
+    );
+    for (const sm of sortedJoins.slice(-5).reverse()) {
       const ts = new Date(sm.joined_at);
       activities.push({
         id: `jn_${sm.user_id}`,
@@ -1039,7 +1101,7 @@ export async function resolveCapRemote(
   const isMissingRpc =
     rpcError.code === '42883' ||
     rpcError.code === 'PGRST202' ||
-    /resolve_session_cap/i.test(rpcError.message);
+    /could not find the function.*resolve_session_cap/i.test(rpcError.message);
 
   if (!isMissingRpc) {
     return { data: null, error: rpcError.message };
@@ -1059,21 +1121,42 @@ export async function resolveCapRemote(
     proofUpdate.proof_type = 'photo';
   }
 
-  const { error: proofError } = await supabase
+  const { data: updatedProof, error: proofError } = await supabase
     .from('proofs')
     .update(proofUpdate)
-    .eq('session_id', sessionId);
+    .eq('session_id', sessionId)
+    .select('id')
+    .maybeSingle();
   if (proofError) return { data: null, error: proofError.message };
 
-  await supabase
+  if (!updatedProof) {
+    const { error: upsertProofError } = await supabase
+      .from('proofs')
+      .upsert(
+        {
+          session_id: sessionId,
+          proof_type: photoPath ? 'photo' : 'ai_recap',
+          recap_text: cleanNote.slice(0, 1000),
+          photo_path: photoPath ?? null,
+          ai_verified: true,
+          ai_feedback: feedback.slice(0, 500),
+        },
+        { onConflict: 'session_id' }
+      );
+    if (upsertProofError) return { data: null, error: upsertProofError.message };
+  }
+
+  const { error: sessionUpdateError } = await supabase
     .from('focus_sessions')
     .update({ verification_multiplier: 1.0 })
     .eq('id', sessionId)
     .eq('user_id', userId);
+  if (sessionUpdateError) return { data: null, error: sessionUpdateError.message };
 
   let comment: Comment | undefined;
   if (cleanNote) {
     const commentRes = await addCommentRemote(sessionId, cleanNote, userId);
+    if (commentRes.error) return { data: null, error: commentRes.error };
     if (commentRes.data) comment = commentRes.data;
   }
 

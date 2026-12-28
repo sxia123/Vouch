@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Users, X } from 'lucide-react';
 import type { Member, SquadConfig } from '../types';
 import { AVATAR_GRADIENTS, getInitials } from '../lib/storage';
@@ -33,6 +33,21 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
   const [avatarGradient, setAvatarGradient] = useState(member.avatarGradient);
   const [squadName, setSquadName] = useState(squad.name);
   const [dailyCapMinutes, setDailyCapMinutes] = useState(squad.dailyCapMinutes);
+  const submitLockRef = useRef(false);
+
+  useEffect(() => {
+    submitLockRef.current = false;
+    setDisplayName(member.displayName);
+    setMajor(member.major);
+    setBio(member.bio);
+    setAvatarGradient(member.avatarGradient);
+  }, [member.id]);
+
+  useEffect(() => {
+    submitLockRef.current = false;
+    setSquadName(squad.name);
+    setDailyCapMinutes(squad.dailyCapMinutes);
+  }, [squad.id]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -47,7 +62,8 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!canSave) return;
+    if (!canSave || submitLockRef.current) return;
+    submitLockRef.current = true;
     onSave({
       displayName: displayName.trim(),
       major: major.trim(),
@@ -72,12 +88,14 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
       >
         {/* Header */}
         <div className="border-hairline flex items-center justify-between border-b px-6 py-4">
-          <h2 className="font-display text-base font-bold tracking-[-0.025em]">Edit profile</h2>
+          <h2 className="font-display text-base font-extrabold tracking-[-0.03em]">
+            Edit profile
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close edit profile modal"
-            className="text-secondary hover:bg-elevated hover:text-primary flex h-8 w-8 items-center justify-center rounded-full transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+            className="btn-ghost h-8 w-8 rounded-full p-0"
           >
             <X className="h-4 w-4" />
           </button>
@@ -99,10 +117,10 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
             />
             <div className="min-w-0 flex-1 space-y-2">
               <div>
-                <p className="font-display truncate text-base font-bold leading-tight tracking-[-0.02em]">
+                <p className="font-display truncate text-base font-bold leading-tight tracking-[-0.025em]">
                   {previewName}
                 </p>
-                <p className="text-secondary truncate text-xs">@{member.username}</p>
+                <p className="font-mono text-secondary truncate text-[11px]">@{member.username}</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {AVATAR_GRADIENTS.map((grad, idx) => {
@@ -172,7 +190,9 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
                 <label htmlFor="edit-bio" className="text-secondary text-xs font-medium">
                   Bio
                 </label>
-                <span className="text-muted text-[11px] tabular-nums">{bio.length}/160</span>
+                <span className="font-mono text-muted text-[11px] tabular-nums">
+                  {bio.length}/160
+                </span>
               </div>
               <textarea
                 id="edit-bio"
@@ -188,7 +208,7 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
 
           {/* Squad settings */}
           <div className="border-hairline space-y-4 border-t pt-6">
-            <div className="text-secondary flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.06em]">
+            <div className="font-mono text-secondary flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.06em]">
               <Users className="h-3.5 w-3.5" /> Squad settings
             </div>
 
@@ -223,17 +243,17 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
                       type="button"
                       onClick={() => setDailyCapMinutes(opt.minutes)}
                       aria-pressed={active}
-                      className={`rounded-xl border px-3 py-2.5 text-center transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+                      className={`btn-stamp flex-col gap-0.5 rounded-xl px-3 py-2.5 text-center ${
                         active
-                          ? 'border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                          : 'bg-elevated border-hairline text-primary hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80'
+                          ? 'border-transparent bg-zinc-900 text-white hover:border-transparent hover:text-white dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 dark:hover:text-zinc-950'
+                          : ''
                       }`}
                     >
-                      <span className="font-display block text-sm font-bold leading-tight tabular-nums">
+                      <span className="font-mono block text-sm font-bold leading-tight tabular-nums">
                         {opt.label}
                       </span>
                       <span
-                        className={`mt-0.5 block text-[11px] font-medium tabular-nums ${
+                        className={`font-mono block text-[10px] font-medium tabular-nums ${
                           active ? 'text-white/75 dark:text-zinc-600' : 'text-muted'
                         }`}
                       >
@@ -248,18 +268,10 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
 
           {/* Footer actions */}
           <div className="border-hairline flex items-center justify-end gap-2 border-t pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="border-hairline text-secondary hover:bg-elevated hover:text-primary rounded-xl border px-4 py-2.5 text-sm font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
-            >
+            <button type="button" onClick={onClose} className="btn-secondary">
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={!canSave}
-              className="ig-btn-gradient rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition duration-150 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-            >
+            <button type="submit" disabled={!canSave} className="btn-primary px-5">
               Save changes
             </button>
           </div>

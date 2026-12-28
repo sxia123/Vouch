@@ -46,6 +46,7 @@ import { WrappedModal } from './components/WrappedModal';
 import { EditProfileModal, type EditProfileUpdates } from './components/EditProfileModal';
 import { CapResolveModal } from './components/CapResolveModal';
 import { FeedSkeleton, LeaderboardSkeleton } from './components/Skeletons';
+import { isSafePhotoUrl } from './lib/image';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   addCommentRemote,
@@ -160,6 +161,8 @@ export default function App() {
   const [showConfetti, setShowConfetti] = useState(false);
   const [cloudLoading, setCloudLoading] = useState(false);
   const quotaWarnedRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+  const confettiTimerRef = useRef<number | null>(null);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_KEY) === 'dark';
@@ -168,11 +171,41 @@ export default function App() {
     }
   });
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (confettiTimerRef.current !== null) window.clearTimeout(confettiTimerRef.current);
+    };
+  }, []);
+
   const showToast = (message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast(message);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === message ? null : curr));
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
     }, 2800);
+  };
+
+  const triggerConfetti = () => {
+    if (confettiTimerRef.current !== null) {
+      window.clearTimeout(confettiTimerRef.current);
+    }
+    setShowConfetti(true);
+    confettiTimerRef.current = window.setTimeout(() => {
+      confettiTimerRef.current = null;
+      setShowConfetti(false);
+    }, 1100);
+  };
+
+  const clearTransientUi = () => {
+    setStoryMemberId(null);
+    setShowWrapped(false);
+    setShowEditProfile(false);
+    setResolvingReceipt(null);
+    setCoopPartnerId(null);
   };
 
   const persistStateSafely = (key: string, payload: AppState) => {
@@ -232,8 +265,15 @@ export default function App() {
       }
       try {
         const res = await fetchSquadStateRemote(cloudSquadId);
-        if (!cancelled && res.data) {
+        if (cancelled) return;
+        if (res.data) {
           setLiveState(res.data);
+        } else if (res.error && firstLoad) {
+          showToast(`Cloud sync unavailable: ${res.error}`);
+        }
+      } catch {
+        if (!cancelled && firstLoad) {
+          showToast('Could not reach Supabase — showing local copy.');
         }
       } finally {
         if (!cancelled && firstLoad) {
@@ -262,7 +302,7 @@ export default function App() {
   const switchMode = (nextMode: AppMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
-    setStoryMemberId(null);
+    clearTransientUi();
     setActiveTab('home');
     showToast(
       nextMode === 'live'
@@ -278,6 +318,14 @@ export default function App() {
     () => calculateWeeklyLeaderboard(state.members, daysElapsed),
     [state.members, daysElapsed]
   );
+
+  // Close CapResolveModal cleanly if its receipt disappears (e.g. realtime sync / mode reset)
+  useEffect(() => {
+    if (!resolvingReceipt) return;
+    if (!state.receipts.some((r) => r.id === resolvingReceipt.id)) {
+      setResolvingReceipt(null);
+    }
+  }, [resolvingReceipt, state.receipts]);
 
   // Show onboarding when in Live Mode with no created workspace yet
   if (mode === 'live' && !liveState) {
@@ -312,9 +360,9 @@ export default function App() {
               // Ignore history errors
             }
           }
+          clearTransientUi();
           setActiveTab('home');
-          setShowConfetti(true);
-          window.setTimeout(() => setShowConfetti(false), 1100);
+          triggerConfetti();
           showToast(
             isCloudSynced
               ? `Synced to cloud! Share ${initial.squad.inviteCode} to invite friends.`
@@ -391,7 +439,7 @@ export default function App() {
         };
       }),
     }));
-    showToast(added ? '🧢 Playful Cap? sent — asking for extra proof!' : 'Removed Cap? flag');
+    showToast(added ? 'Playful Cap? sent — asking for extra proof!' : 'Removed Cap? flag');
     if (isCloudLive) {
       void toggleReactionRemote(receiptId, 'cap').then((res) => {
         if (res.error) showToast(`Sync issue: ${res.error}`);
@@ -452,6 +500,12 @@ export default function App() {
     durationMinutes: number,
     startedFastBonus: boolean
   ) => {
+    const safeMinutes = Math.max(0, Math.round(durationMinutes));
+    const safeAwardedPts = Math.max(0, Math.round(receipt.awardedPts));
+    // Only count the +30 Ignition bonus when the session actually earned billable points
+    const effectiveFlatBonus =
+      startedFastBonus && receipt.billableMinutes > 0 && safeAwardedPts >= 30 ? 30 : 0;
+    const effectiveBasePts = Math.max(0, safeAwardedPts - effectiveFlatBonus);
     const dayIdx = mode === 'live' ? getTodayWeekdayIndex() : 4;
     updateState((prev) => ({
       ...prev,
@@ -460,19 +514,19 @@ export default function App() {
         if (m.id !== currentUser.id) return m;
         const nextDaily = [...m.dailyHistory];
         const firstSessionToday = (nextDaily[dayIdx] ?? 0) === 0;
-        nextDaily[dayIdx] = (nextDaily[dayIdx] ?? 0) + durationMinutes;
+        nextDaily[dayIdx] = (nextDaily[dayIdx] ?? 0) + safeMinutes;
         return {
           ...m,
-          todayRawMinutes: m.todayRawMinutes + durationMinutes,
-          weekRawMinutes: m.weekRawMinutes + durationMinutes,
+          todayRawMinutes: m.todayRawMinutes + safeMinutes,
+          weekRawMinutes: m.weekRawMinutes + safeMinutes,
           weekCappedMinutes: m.weekCappedMinutes + receipt.billableMinutes,
           daysActiveThisWeek:
             firstSessionToday && mode === 'live'
               ? Math.min(7, m.daysActiveThisWeek + 1)
               : m.daysActiveThisWeek,
           streakDays: firstSessionToday && mode === 'live' ? m.streakDays + 1 : m.streakDays,
-          weekBasePts: m.weekBasePts + Math.max(0, receipt.awardedPts - (startedFastBonus ? 30 : 0)),
-          weekFlatBonusPts: m.weekFlatBonusPts + (startedFastBonus ? 30 : 0),
+          weekBasePts: m.weekBasePts + effectiveBasePts,
+          weekFlatBonusPts: m.weekFlatBonusPts + effectiveFlatBonus,
           sessionsCount: m.sessionsCount + 1,
           dailyHistory: nextDaily,
         };
@@ -482,7 +536,7 @@ export default function App() {
           id: `a-${Date.now()}`,
           actorId: currentUser.id,
           type: 'verified',
-          text: `posted a ${receipt.subject} receipt (+${receipt.awardedPts} pts).`,
+          text: `posted a ${receipt.subject} receipt (+${safeAwardedPts} pts).`,
           timeLabel: 'now',
           bucket: 'Today',
           receiptId: receipt.id,
@@ -491,20 +545,21 @@ export default function App() {
       ],
     }));
     setActiveTab('home');
-    setShowConfetti(true);
-    window.setTimeout(() => setShowConfetti(false), 1100);
-    showToast(`Vouch receipt posted! +${receipt.awardedPts} pts for your squad.`);
+    triggerConfetti();
+    showToast(`Vouch receipt posted! +${safeAwardedPts} pts for your squad.`);
 
     if (isCloudLive && cloudSquadId) {
       void (async () => {
         let photoPath: string | undefined;
-        if (receipt.visual.photoDataUrl) {
-          try {
-            const blob = await fetch(receipt.visual.photoDataUrl).then((r) => r.blob());
+        if (receipt.visual.photoDataUrl?.startsWith('data:image/')) {
+          const blob = dataUrlToBlob(receipt.visual.photoDataUrl);
+          if (blob) {
             const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob);
-            if (uploadRes.data) photoPath = uploadRes.data.path;
-          } catch {
-            // Continue publishing receipt even if photo upload fails
+            if (uploadRes.data) {
+              photoPath = uploadRes.data.path;
+            } else if (uploadRes.error) {
+              showToast(`Photo upload failed: ${uploadRes.error}`);
+            }
           }
         }
         const pubRes = await publishReceiptRemote({
@@ -517,11 +572,13 @@ export default function App() {
             durationMinutes: receipt.durationMinutes,
             billableMinutes: receipt.billableMinutes,
             wasCapped: receipt.wasCapped,
-            awardedPts: receipt.awardedPts,
+            awardedPts: safeAwardedPts,
+            basePts: effectiveBasePts,
+            flatBonusPts: effectiveFlatBonus,
             proofType: receipt.proofType,
             verificationMultiplier: receipt.verificationMultiplier,
             aiFeedback: receipt.aiFeedback,
-            startedFastBonus: receipt.startedFastBonus,
+            startedFastBonus: effectiveFlatBonus > 0,
             coopVerified: receipt.coopVerified,
             coopPartner: receipt.coopPartner,
             visual: receipt.visual,
@@ -539,6 +596,7 @@ export default function App() {
   };
 
   const handleChangeDailyCap = (minutes: number) => {
+    if (minutes === state.squad.dailyCapMinutes) return;
     updateState((prev) => ({
       ...prev,
       squad: { ...prev.squad, dailyCapMinutes: minutes },
@@ -598,7 +656,13 @@ export default function App() {
   };
 
   const handleResolveCap = (receiptId: string, note: string, photoDataUrl?: string) => {
+    if (!state.receipts.some((r) => r.id === receiptId)) {
+      setResolvingReceipt(null);
+      return;
+    }
     const cleanNote = note.trim().slice(0, 500);
+    const safePhoto =
+      photoDataUrl && isSafePhotoUrl(photoDataUrl) ? photoDataUrl : undefined;
     updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
@@ -619,11 +683,11 @@ export default function App() {
           capIds: [],
           verificationMultiplier: 1.0,
           aiFeedback: 'Cap? resolved with extra proof — Verified (1.0×).',
-          visual: photoDataUrl
+          visual: safePhoto
             ? {
                 ...r.visual,
                 style: 'custom_photo',
-                photoDataUrl,
+                photoDataUrl: safePhoto,
               }
             : r.visual,
           comments: nextComments,
@@ -650,8 +714,8 @@ export default function App() {
     if (isCloudLive && cloudSquadId) {
       void (async () => {
         let uploadedPhotoPath: string | undefined;
-        if (photoDataUrl && photoDataUrl.startsWith('data:image/')) {
-          const blob = dataUrlToBlob(photoDataUrl);
+        if (safePhoto && safePhoto.startsWith('data:image/')) {
+          const blob = dataUrlToBlob(safePhoto);
           if (blob) {
             const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob, receiptId);
             if (uploadRes.data) {
@@ -687,6 +751,7 @@ export default function App() {
   };
 
   const handleResetCurrentMode = () => {
+    clearTransientUi();
     if (mode === 'live') {
       if (isCloudLive) void signOutRemote();
       setCloudSquadId(null);
@@ -700,7 +765,11 @@ export default function App() {
       setActiveTab('home');
       showToast('Live workspace cleared — ready to set up fresh.');
     } else {
-      window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      try {
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       setDemoState({
         squad: INITIAL_SQUAD,
         members: INITIAL_MEMBERS,
@@ -740,7 +809,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => switchMode('demo')}
-                className={`rounded-lg py-1.5 text-[11px] font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+                className={`rounded-lg py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
                   mode === 'demo'
                     ? 'bg-surface text-primary border-hairline border'
                     : 'text-muted hover:text-primary border border-transparent'
@@ -751,7 +820,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => switchMode('live')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
                   mode === 'live'
                     ? 'bg-surface text-primary border-hairline border'
                     : 'text-muted hover:text-primary border border-transparent'
@@ -854,10 +923,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => switchMode(mode === 'demo' ? 'live' : 'demo')}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+            className={`chip-stamp uppercase ${
               mode === 'live'
-                ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                : 'border-hairline bg-elevated text-secondary'
+                ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                : ''
             }`}
           >
             {mode === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
@@ -908,7 +977,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setActiveTab('focus')}
-                        className="ig-btn-gradient mt-6 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white transition duration-150 ease-out hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98]"
+                        className="btn-primary mt-6 px-5 py-2.5"
                       >
                         <Plus className="h-4 w-4 stroke-[2.75]" />
                         Start First Focus Block

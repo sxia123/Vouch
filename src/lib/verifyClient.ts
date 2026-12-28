@@ -49,8 +49,12 @@ async function postVerifyApi(
   payload: Record<string, unknown>,
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<unknown | null> {
+  const safeTimeout =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.min(timeoutMs, 30_000)
+      : DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), safeTimeout);
 
   try {
     const response = await fetch(VERIFY_ENDPOINT, {
@@ -71,7 +75,7 @@ async function postVerifyApi(
   } catch {
     return null;
   } finally {
-    window.clearTimeout(timeoutId);
+    globalThis.clearTimeout(timeoutId);
   }
 }
 

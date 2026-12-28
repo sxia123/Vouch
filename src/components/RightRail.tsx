@@ -1,9 +1,10 @@
-import { ArrowRight, Cloud, Flame, HardDrive, ShieldCheck, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Cloud, HardDrive, ShieldCheck } from 'lucide-react';
 import type { LeaderboardEntry, Member, SquadConfig } from '../types';
 import type { AppMode } from '../lib/storage';
 import { formatMinutes } from '../lib/scoring';
 import { getSupabaseStatus } from '../lib/supabase';
 import { Avatar } from './Avatar';
+import { VouchEmoji } from './VouchEmoji';
 
 interface RightRailProps {
   mode: AppMode;
@@ -32,9 +33,13 @@ export function RightRail({
   onJoinBlock,
 }: RightRailProps) {
   const squadTotalPts = entries.reduce((sum, e) => sum + e.totalPts, 0);
-  const coopPct = Math.min(100, Math.round((squadTotalPts / squad.weeklyCoopTargetPts) * 100));
-  const capPct = Math.min(100, Math.round((currentUser.todayRawMinutes / squad.dailyCapMinutes) * 100));
-  const liveNow = entries.filter((e) => e.member.isLive && !e.member.isCurrentUser);
+  const safeCoopTarget = Math.max(1, squad.weeklyCoopTargetPts);
+  const rawCoopPct = Math.round((squadTotalPts / safeCoopTarget) * 100);
+  const coopBarPct = Math.min(100, Math.max(0, rawCoopPct));
+  const safeCap = Math.max(1, squad.dailyCapMinutes);
+  const capPct = Math.min(100, Math.max(0, Math.round((currentUser.todayRawMinutes / safeCap) * 100)));
+  const rankedEntries = [...entries].sort((a, b) => a.rank - b.rank || b.totalPts - a.totalPts);
+  const liveNow = rankedEntries.filter((e) => e.member.isLive && !e.member.isCurrentUser);
   const supabaseStatus = getSupabaseStatus();
 
   return (
@@ -51,16 +56,17 @@ export function RightRail({
             <p className="text-primary truncate text-sm font-semibold tracking-[-0.015em]">
               {currentUser.username}
             </p>
-            <p className="text-secondary truncate text-xs tabular-nums">
-              {currentUser.displayName} · <Flame className="inline h-3 w-3 text-orange-500" />{' '}
-              {currentUser.streakDays}d
+            <p className="text-secondary flex items-center gap-1 truncate text-xs tabular-nums">
+              <span>{currentUser.displayName} ·</span>
+              <VouchEmoji name="fire" size={12} active />
+              <span className="font-mono">{currentUser.streakDays}d</span>
             </p>
           </div>
         </button>
         <button
           type="button"
           onClick={onStartFocus}
-          className={`shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-[#0095f6] transition duration-150 ease-out hover:text-[#1877f2] active:scale-95 ${FOCUS_RING}`}
+          className="btn-ghost shrink-0 px-2.5 py-1.5 text-xs font-semibold text-[#0095f6]"
         >
           Drop Proof
         </button>
@@ -70,24 +76,24 @@ export function RightRail({
       <div className="bg-surface border-hairline rounded-2xl border p-4">
         <div className="flex items-center justify-between">
           <span className="text-primary flex items-center gap-2 text-xs font-semibold">
-            <Trophy className="h-3.5 w-3.5 text-secondary" />
+            <VouchEmoji name="trophy" size={14} active />
             Weekly Co-Op
           </span>
-          <span className="text-muted text-[11px] font-medium tabular-nums">
-            {entries.length}/{squad.maxMembers} squad
+          <span className="text-muted font-mono text-[11px] font-medium tabular-nums">
+            {entries.length}/{squad.maxMembers}
           </span>
         </div>
         <div className="bg-elevated mt-3 h-2 w-full overflow-hidden rounded-full">
           <div
             className="ig-btn-gradient h-full rounded-full transition-all duration-200 ease-out"
-            style={{ width: `${coopPct}%` }}
+            style={{ width: `${coopBarPct}%` }}
           />
         </div>
-        <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
+        <div className="mt-2 flex items-center justify-between font-mono text-[11px] tabular-nums">
           <span className="text-secondary">
             {squadTotalPts.toLocaleString()} / {squad.weeklyCoopTargetPts.toLocaleString()} pts
           </span>
-          <span className="text-primary font-semibold">{coopPct}%</span>
+          <span className="text-primary font-semibold">{rawCoopPct}%</span>
         </div>
       </div>
 
@@ -98,7 +104,7 @@ export function RightRail({
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
             Daily Cap
           </span>
-          <span className="text-secondary font-medium tabular-nums">
+          <span className="text-secondary font-mono text-[11px] font-medium tabular-nums">
             {formatMinutes(currentUser.todayRawMinutes)} / {formatMinutes(squad.dailyCapMinutes)}
           </span>
         </div>
@@ -124,14 +130,14 @@ export function RightRail({
           <button
             type="button"
             onClick={onOpenLeaderboard}
-            className={`text-primary inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-medium transition duration-150 ease-out hover:opacity-70 ${FOCUS_RING}`}
+            className="btn-ghost px-2 py-1 text-xs font-medium"
           >
             See all <ArrowRight className="h-3 w-3" />
           </button>
         </div>
 
         <div className="space-y-2">
-          {entries.slice(0, 4).map((entry) => (
+          {rankedEntries.slice(0, 4).map((entry) => (
             <button
               key={entry.member.id}
               type="button"
@@ -144,16 +150,17 @@ export function RightRail({
                 ring={entry.member.isLive ? 'live' : 'none'}
               />
               <div className="min-w-0 flex-1">
-                <p className="text-primary truncate text-xs font-semibold tabular-nums">
-                  #{entry.rank} {entry.member.username}
+                <p className="text-primary truncate text-xs font-semibold">
+                  <span className="text-muted mr-1 font-mono tabular-nums">#{entry.rank}</span>
+                  {entry.member.username}
                 </p>
-                <p className="text-muted truncate text-[11px] tabular-nums">
+                <p className="text-muted truncate font-mono text-[10px] tabular-nums">
                   {entry.improvementPct > 0
                     ? `+${entry.improvementPct}% comeback boost`
                     : `${formatMinutes(entry.member.weekCappedMinutes)} counted`}
                 </p>
               </div>
-              <span className="text-primary text-xs font-bold tabular-nums">
+              <span className="text-primary font-mono text-xs font-bold tabular-nums">
                 {entry.totalPts.toLocaleString()}
               </span>
             </button>
@@ -193,9 +200,9 @@ export function RightRail({
                   <button
                     type="button"
                     onClick={() => onJoinBlock(member)}
-                    className={`bg-elevated border-hairline text-primary inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[10px] font-semibold transition duration-150 ease-out hover:border-zinc-400/50 active:scale-95 ${FOCUS_RING}`}
+                    className="btn-stamp shrink-0"
                   >
-                    <Users className="h-2.5 w-2.5 text-secondary" />
+                    <VouchEmoji name="coop" size={12} active />
                     Join Block
                   </button>
                 )}
@@ -208,7 +215,7 @@ export function RightRail({
       {/* Supabase Sync Status Chip */}
       <div className="space-y-2">
         <div
-          className="bg-elevated border-hairline text-secondary inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium"
+          className="chip-stamp inline-flex items-center gap-1.5"
           title={supabaseStatus.message}
         >
           {supabaseStatus.configured ? (

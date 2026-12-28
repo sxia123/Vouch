@@ -40,10 +40,17 @@ const QUIZ_BANK: Record<string, RecallQuiz> = {
   },
 };
 
+const QUIZ_BANK_MAP = new Map<string, RecallQuiz>(
+  Object.entries(QUIZ_BANK).map(([key, quiz]) => [key.toLowerCase(), quiz])
+);
+
 export function getRecallQuiz(subject: string): RecallQuiz {
+  const cleaned = subject.trim();
+  const label = cleaned || 'General Study';
+  const match = QUIZ_BANK_MAP.get(label.toLowerCase());
   return (
-    QUIZ_BANK[subject] ?? {
-      question: `Quick check: what makes a "${subject}" study session count as active recall?`,
+    match ?? {
+      question: `Quick check: what makes a "${label}" study session count as active recall?`,
       options: [
         'Re-reading highlighted sentences silently',
         'Testing yourself before checking the answer',

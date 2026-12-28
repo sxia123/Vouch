@@ -1,20 +1,17 @@
 import type { CSSProperties } from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
-  Flag,
   Heart,
   MessageCircle,
   Send,
-  ShieldAlert,
   Sparkles,
-  Users,
-  Zap,
 } from 'lucide-react';
 import type { Member, Receipt } from '../types';
 import { Avatar } from './Avatar';
 import { ProofCanvas } from './ProofCanvas';
+import { VouchEmoji } from './VouchEmoji';
 import { VouchLogoMark } from './VouchLogo';
 
 const SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
@@ -52,6 +49,15 @@ export function ReceiptCard({
   const [saveAnimKey, setSaveAnimKey] = useState(0);
   const [submittingComment, setSubmittingComment] = useState(false);
   const commentSubmitLockRef = useRef(false);
+  const burstTimerRef = useRef<number | null>(null);
+  const commentLockTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current !== null) window.clearTimeout(burstTimerRef.current);
+      if (commentLockTimerRef.current !== null) window.clearTimeout(commentLockTimerRef.current);
+    };
+  }, []);
 
   const hasVouched = receipt.vouchIds.includes(currentUserId);
   const hasCapped = receipt.capIds.includes(currentUserId);
@@ -75,7 +81,11 @@ export function ReceiptCard({
   const handleDoubleTap = () => {
     if (!hasVouched) triggerVouch();
     setShowBurst(true);
-    window.setTimeout(() => setShowBurst(false), 780);
+    if (burstTimerRef.current !== null) window.clearTimeout(burstTimerRef.current);
+    burstTimerRef.current = window.setTimeout(() => {
+      burstTimerRef.current = null;
+      setShowBurst(false);
+    }, 780);
   };
 
   const submitComment = (e: React.FormEvent) => {
@@ -90,7 +100,9 @@ export function ReceiptCard({
       setCommentText('');
       setShowComments(true);
     } finally {
-      window.setTimeout(() => {
+      if (commentLockTimerRef.current !== null) window.clearTimeout(commentLockTimerRef.current);
+      commentLockTimerRef.current = window.setTimeout(() => {
+        commentLockTimerRef.current = null;
         commentSubmitLockRef.current = false;
         setSubmittingComment(false);
       }, 250);
@@ -103,8 +115,11 @@ export function ReceiptCard({
       <header className="flex items-center justify-between gap-4 px-5 py-4">
         <button
           type="button"
+          disabled={author.isCurrentUser}
           onClick={() => !author.isCurrentUser && onOpenStory(author.id)}
-          className="flex min-w-0 items-center gap-3 rounded-lg text-left transition-opacity duration-150 ease-out hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+          className={`flex min-w-0 items-center gap-3 rounded-lg text-left transition-opacity duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+            author.isCurrentUser ? 'cursor-default' : 'hover:opacity-85'
+          }`}
         >
           <Avatar
             member={author}
@@ -119,7 +134,7 @@ export function ReceiptCard({
               {isVerified && (
                 <BadgeCheck className="h-4 w-4 shrink-0 fill-[#0095f6] text-white dark:text-[#111113]" />
               )}
-              <span className="text-muted text-xs tabular-nums">· {receipt.createdAtLabel}</span>
+              <span className="text-muted font-mono text-[11px] tabular-nums">· {receipt.createdAtLabel}</span>
             </div>
             <div className="text-secondary mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
               <span className="truncate font-normal">{receipt.goalText}</span>
@@ -127,15 +142,13 @@ export function ReceiptCard({
           </div>
         </button>
 
-        {/* Proof multiplier chip */}
+        {/* Proof multiplier stamp */}
         <span
-          className={`border-hairline shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums ${
-            isVerified
-              ? 'bg-elevated text-secondary'
-              : 'bg-elevated text-muted'
+          className={`chip-stamp shrink-0 tabular-nums ${
+            isVerified ? 'text-secondary' : 'text-muted'
           }`}
         >
-          {isVerified ? '1.0× Verified' : '0.5× Honor'}
+          {isVerified ? '1.0× VERIFIED' : '0.5× HONOR'}
         </span>
       </header>
 
@@ -210,18 +223,18 @@ export function ReceiptCard({
             onClick={triggerCap}
             aria-label="Flag Cap?"
             title="Playful doubt button — ask your friend to drop extra proof"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-95 ${
-              capAnimKey > 0 ? 'animate-cap-wiggle' : ''
-            } ${
+            className={`btn-stamp ${capAnimKey > 0 ? 'animate-cap-wiggle' : ''} ${
               hasCapped
-                ? 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                : 'border-hairline bg-elevated text-secondary hover:text-primary'
+                ? 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                : ''
             }`}
           >
-            <Flag className="h-3.5 w-3.5" />
-            <span>{hasCapped ? 'Capped' : 'Cap?'}</span>
+            <VouchEmoji name="cap" size={14} active={hasCapped || receipt.capIds.length > 0} />
+            <span>{hasCapped ? 'CAPPED' : 'CAP?'}</span>
             {receipt.capIds.length > 0 && (
-              <span className="text-[11px] tabular-nums opacity-85">{receipt.capIds.length}</span>
+              <span className="font-mono text-[11px] tabular-nums opacity-85">
+                {receipt.capIds.length}
+              </span>
             )}
           </button>
 
@@ -229,10 +242,10 @@ export function ReceiptCard({
             <button
               type="button"
               onClick={() => onResolveCap(receipt)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0095f6] px-3 py-1 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#1877f2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-95"
+              className="btn-primary rounded-full px-3 py-1.5 font-mono text-[11px] tracking-[0.02em]"
             >
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Resolve Cap?
+              <VouchEmoji name="vouch" size={13} className="text-white" />
+              RESOLVE CAP?
             </button>
           )}
         </div>
@@ -257,19 +270,19 @@ export function ReceiptCard({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span
             key={receipt.vouchIds.length}
-            className="text-primary font-semibold tabular-nums animate-number-pop"
+            className="text-primary font-mono text-[11px] font-semibold tabular-nums animate-number-pop"
           >
             {receipt.vouchIds.length} {receipt.vouchIds.length === 1 ? 'vouch' : 'vouches'}
           </span>
           {receipt.startedFastBonus && (
-            <span className="border-hairline bg-elevated text-secondary inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums">
-              <Zap className="h-3 w-3 text-zinc-500 dark:text-zinc-400" /> Fast Start +30
+            <span className="chip-stamp tabular-nums">
+              <VouchEmoji name="spark" size={12} active /> FAST START +30
             </span>
           )}
           {receipt.coopVerified && (
-            <span className="border-hairline bg-elevated text-secondary inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium">
-              <Users className="h-3 w-3 text-zinc-500 dark:text-zinc-400" /> Co-Op
-              {receipt.coopPartner ? ` w/ ${receipt.coopPartner.split('.')[0]}` : ''}
+            <span className="chip-stamp">
+              <VouchEmoji name="coop" size={12} active /> CO-OP
+              {receipt.coopPartner ? ` W/ ${receipt.coopPartner.split('.')[0].toUpperCase()}` : ''}
             </span>
           )}
         </div>
@@ -292,7 +305,7 @@ export function ReceiptCard({
               <button
                 type="button"
                 onClick={() => setShowComments(true)}
-                className="text-muted hover:text-primary rounded text-xs font-medium tabular-nums transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                className="btn-ghost px-1.5 py-0.5 text-xs font-medium text-muted hover:text-primary tabular-nums"
               >
                 View all {receipt.comments.length} comments
               </button>
@@ -306,7 +319,7 @@ export function ReceiptCard({
                       {commenter?.username ?? 'member'}
                     </span>
                     <span className="text-secondary">{comment.text}</span>
-                    <span className="text-muted ml-2 text-[10px] tabular-nums">{comment.createdAt}</span>
+                    <span className="text-muted ml-2 font-mono text-[10px] tabular-nums">{comment.createdAt}</span>
                   </p>
                 );
               })}
@@ -330,7 +343,7 @@ export function ReceiptCard({
         <button
           type="submit"
           disabled={!commentText.trim() || submittingComment}
-          className="text-primary hover:text-secondary inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-30"
+          className="btn-ghost px-2 py-1 text-xs font-semibold"
         >
           <Send className="h-3.5 w-3.5" />
           Post

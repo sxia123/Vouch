@@ -1,17 +1,9 @@
-import { useState } from 'react';
-import {
-  Check,
-  Copy,
-  Flame,
-  ShieldCheck,
-  Sparkles,
-  TrendingUp,
-  Trophy,
-  Users,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, ShieldCheck, TrendingUp, Users } from 'lucide-react';
 import type { LeaderboardEntry, SquadConfig } from '../types';
 import { formatMinutes } from '../lib/scoring';
 import { Avatar } from './Avatar';
+import { VouchEmoji } from './VouchEmoji';
 
 interface LeaderboardViewProps {
   squad: SquadConfig;
@@ -37,23 +29,37 @@ export function LeaderboardView({
 }: LeaderboardViewProps) {
   const [sortMode, setSortMode] = useState<SortMode>('total');
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const squadTotalPts = entries.reduce((sum, e) => sum + e.totalPts, 0);
-  const coopPct = Math.min(100, Math.round((squadTotalPts / squad.weeklyCoopTargetPts) * 100));
+  const safeTarget = Math.max(1, squad.weeklyCoopTargetPts);
+  const rawCoopPct = Math.round((squadTotalPts / safeTarget) * 100);
+  const coopBarPct = Math.min(100, Math.max(0, rawCoopPct));
 
   const sorted = [...entries].sort((a, b) => {
     if (sortMode === 'improved') return b.improvementPct - a.improvementPct || b.totalPts - a.totalPts;
     if (sortMode === 'consistency')
       return b.member.streakDays - a.member.streakDays || b.totalPts - a.totalPts;
-    return b.totalPts - a.totalPts;
+    return b.totalPts - a.totalPts || a.rank - b.rank;
   });
 
-  const top3 = entries.slice(0, 3);
+  const rankedEntries = [...entries].sort((a, b) => a.rank - b.rank || b.totalPts - a.totalPts);
+  const top3 = rankedEntries.slice(0, 3);
 
   const handleCopy = () => {
     onCopyInvite();
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1800);
   };
 
   return (
@@ -66,13 +72,13 @@ export function LeaderboardView({
               <h2 className="font-display text-primary text-xl font-bold tracking-[-0.03em]">
                 {squad.name}
               </h2>
-              <span className="bg-elevated border-hairline text-secondary inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums">
+              <span className="chip-stamp inline-flex items-center gap-1 tabular-nums">
                 <Users className="h-3 w-3" /> {entries.length}/{squad.maxMembers}
               </span>
             </div>
             <p className="text-secondary text-xs leading-[1.55]">
               Resets Monday · daily cap stops grinding past{' '}
-              <span className="tabular-nums">{Math.round(squad.dailyCapMinutes / 60)}h</span>
+              <span className="font-mono tabular-nums">{Math.round(squad.dailyCapMinutes / 60)}h</span>
             </p>
           </div>
 
@@ -80,18 +86,18 @@ export function LeaderboardView({
             <button
               type="button"
               onClick={onOpenWrapped}
-              className={`ig-btn-gradient inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white transition duration-150 ease-out hover:opacity-90 active:scale-[0.98] ${FOCUS_RING}`}
+              className="btn-primary text-xs"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <VouchEmoji name="spark" size={14} active />
               <span>Weekly Wrapped</span>
             </button>
             <button
               type="button"
               onClick={handleCopy}
-              className={`bg-elevated border-hairline text-primary inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition duration-150 ease-out hover:border-zinc-400/50 active:scale-[0.98] ${FOCUS_RING}`}
+              className="btn-stamp tabular-nums"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5 text-muted" />}
-              <span className="font-mono tabular-nums">{copied ? 'Copied' : squad.inviteCode}</span>
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="text-muted h-3.5 w-3.5" />}
+              <span>{copied ? 'Copied' : squad.inviteCode}</span>
             </button>
           </div>
         </div>
@@ -100,26 +106,27 @@ export function LeaderboardView({
         <div className="bg-elevated border-hairline mt-6 rounded-xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-primary flex items-center gap-2 font-semibold">
-              <Trophy className="h-3.5 w-3.5 text-secondary" />
+              <VouchEmoji name="trophy" size={15} active />
               Squad Co-Op Goal
             </span>
-            <span className="text-primary font-semibold tabular-nums">
+            <span className="text-primary font-mono font-semibold tabular-nums">
               {squadTotalPts.toLocaleString()}{' '}
               <span className="text-muted font-normal">
-                / {squad.weeklyCoopTargetPts.toLocaleString()} pts ({coopPct}%)
+                / {squad.weeklyCoopTargetPts.toLocaleString()} pts ({rawCoopPct}%)
               </span>
             </span>
           </div>
           <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
             <div
               className="ig-btn-gradient h-full rounded-full transition-all duration-200 ease-out"
-              style={{ width: `${coopPct}%` }}
+              style={{ width: `${coopBarPct}%` }}
             />
           </div>
           <p className="text-secondary mt-2 text-xs leading-[1.55]">
             Everyone keeps the Squad Streak when the bar hits{' '}
-            <span className="tabular-nums">100%</span> — <span className="tabular-nums">#1</span> cheers for{' '}
-            <span className="tabular-nums">#{entries.length}</span>.
+            <span className="font-mono tabular-nums">100%</span> —{' '}
+            <span className="font-mono tabular-nums">#1</span> cheers for{' '}
+            <span className="font-mono tabular-nums">#{entries.length}</span>.
           </p>
         </div>
 
@@ -135,7 +142,7 @@ export function LeaderboardView({
                 key={mins}
                 type="button"
                 onClick={() => onChangeDailyCap(mins)}
-                className={`rounded-md px-3 py-1 text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
+                className={`rounded-md px-3 py-1 font-mono text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
                   squad.dailyCapMinutes === mins
                     ? 'bg-surface border-hairline text-primary border'
                     : 'text-muted hover:text-primary'
@@ -164,7 +171,7 @@ export function LeaderboardView({
                 }`}
               >
                 <span
-                  className={`mb-2 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                  className={`mb-2 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
                     entry.rank === 1
                       ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
                       : 'bg-elevated border-hairline text-secondary border'
@@ -180,13 +187,18 @@ export function LeaderboardView({
                 <p className="text-primary mt-3 w-full truncate text-xs font-semibold">
                   {entry.member.displayName.split(' ')[0]}
                 </p>
-                <p className="text-primary mt-0.5 text-base font-bold tracking-[-0.02em] tabular-nums">
+                <p className="text-primary mt-0.5 font-mono text-base font-bold tracking-[-0.02em] tabular-nums">
                   {entry.totalPts.toLocaleString()}
                 </p>
-                <p className="text-secondary mt-0.5 text-[11px] font-medium tabular-nums">
-                  {entry.improvementPct > 0
-                    ? `+${entry.improvementPct}% boost`
-                    : `${entry.member.streakDays}d streak`}
+                <p className="text-secondary mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums">
+                  {entry.improvementPct > 0 ? (
+                    `+${entry.improvementPct}% boost`
+                  ) : (
+                    <>
+                      <VouchEmoji name="fire" size={12} active />
+                      {entry.member.streakDays}d
+                    </>
+                  )}
                 </p>
               </button>
             );
@@ -239,7 +251,7 @@ export function LeaderboardView({
                   entry.member.isCurrentUser ? 'bg-elevated/70' : 'hover:bg-elevated/40'
                 }`}
               >
-                <span className="text-muted w-6 text-center text-xs font-semibold tabular-nums">
+                <span className="text-muted w-6 text-center font-mono text-xs font-semibold tabular-nums">
                   {idx + 1}
                 </span>
 
@@ -255,17 +267,17 @@ export function LeaderboardView({
                       {entry.member.username}
                     </span>
                     {entry.member.isCurrentUser && (
-                      <span className="bg-elevated border-hairline text-primary rounded border px-1.5 py-0.5 text-[10px] font-semibold">
+                      <span className="chip-stamp text-primary">
                         You
                       </span>
                     )}
                     {entry.improvementPct > 0 && (
-                      <span className="bg-elevated border-hairline text-secondary inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-medium tabular-nums">
+                      <span className="chip-stamp inline-flex items-center gap-0.5 tabular-nums">
                         <TrendingUp className="h-2.5 w-2.5 text-emerald-500" />+{entry.improvementPct}%
                       </span>
                     )}
                   </div>
-                  <div className="text-secondary mt-1 flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                  <div className="text-secondary mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
                     <span>
                       {formatMinutes(entry.member.weekCappedMinutes)} counted
                       {wasCappedThisWeek && (
@@ -275,17 +287,17 @@ export function LeaderboardView({
                       )}
                     </span>
                     <span className="text-muted inline-flex items-center gap-1">
-                      <Flame className="h-3 w-3 text-orange-500" />
+                      <VouchEmoji name="fire" size={12} active />
                       {entry.member.streakDays}d
                     </span>
                   </div>
                 </div>
 
                 <div className="text-right">
-                  <div className="text-primary text-sm font-bold tracking-[-0.02em] tabular-nums">
+                  <div className="text-primary font-mono text-sm font-bold tracking-[-0.02em] tabular-nums">
                     {entry.totalPts.toLocaleString()}
                   </div>
-                  <div className="text-muted text-[10px] font-medium">pts</div>
+                  <div className="text-muted font-mono text-[10px] font-medium">pts</div>
                 </div>
               </li>
             );

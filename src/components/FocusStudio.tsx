@@ -12,11 +12,10 @@ import {
   Upload,
   Wand2,
   X,
-  Zap,
 } from 'lucide-react';
 import type { Member, ProofType, Receipt, SquadConfig } from '../types';
 import { SUBJECT_OPTIONS } from '../data/seed';
-import { compressProofImage } from '../lib/image';
+import { compressProofImage, isSafePhotoUrl } from '../lib/image';
 import { calculateSessionAward, formatMinutes, formatTimer } from '../lib/scoring';
 import { getRecallQuiz, verifyRecapLocally } from '../lib/verify';
 import {
@@ -27,6 +26,7 @@ import {
   verifyRecapRemote,
   type VerifySource,
 } from '../lib/verifyClient';
+import { VouchEmoji } from './VouchEmoji';
 
 interface FocusStudioProps {
   currentUser: Member;
@@ -41,12 +41,45 @@ interface FocusStudioProps {
 
 type StudioStep = 'setup' | 'timer' | 'checkout';
 
+const CUSTOM_SUBJECTS_STORAGE_KEY = 'vouch_custom_subjects_v1';
+const MAX_CUSTOM_SUBJECT_LEN = 40;
+
+function loadCustomSubjects(): string[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_SUBJECTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set(SUBJECT_OPTIONS.map((s) => s.toLowerCase()));
+    const result: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'string') continue;
+      const cleaned = item.trim().slice(0, MAX_CUSTOM_SUBJECT_LEN);
+      const key = cleaned.toLowerCase();
+      if (!cleaned || seen.has(key)) continue;
+      seen.add(key);
+      result.push(cleaned);
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomSubjects(subjects: string[]): void {
+  try {
+    window.localStorage.setItem(CUSTOM_SUBJECTS_STORAGE_KEY, JSON.stringify(subjects));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 function SourceBadge({ source }: { source: VerifySource }) {
   const isGemini = source === 'gemini';
   return (
-    <span className="border-hairline bg-elevated text-secondary inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
+    <span className="chip-stamp">
       <Sparkles className={`h-2.5 w-2.5 ${isGemini ? 'text-[#0095f6]' : 'text-muted'}`} />
-      {isGemini ? 'Gemini AI' : 'Local Check'}
+      {isGemini ? 'GEMINI AI' : 'LOCAL CHECK'}
     </span>
   );
 }
@@ -62,7 +95,12 @@ export function FocusStudio({
   onPublishReceipt,
 }: FocusStudioProps) {
   const [step, setStep] = useState<StudioStep>('setup');
-  const [subject, setSubject] = useState(SUBJECT_OPTIONS[0]);
+  const [customSubjects, setCustomSubjects] = useState<string[]>(() => loadCustomSubjects());
+  const [subject, setSubject] = useState<string>(SUBJECT_OPTIONS[0]);
+  const [showCustomInput, setShowCustomInput] = useState(false);
+  const [customSubjectDraft, setCustomSubjectDraft] = useState('');
+  const [customSubjectError, setCustomSubjectError] = useState<string | null>(null);
+  const customInputRef = useRef<HTMLInputElement | null>(null);
   const [goalText, setGoalText] = useState('');
   const [tinyStep, setTinyStep] = useState<string | null>(null);
   const [tinyStepSource, setTinyStepSource] = useState<VerifySource | null>(null);
@@ -85,6 +123,7 @@ export function FocusStudio({
     result: RemoteVerificationResult;
   } | null>(null);
   const [verifyingRecap, setVerifyingRecap] = useState(false);
+  const recapRequestRef = useRef(0);
 
   const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
   const [remoteQuiz, setRemoteQuiz] = useState<RemoteRecallQuiz | null>(null);
@@ -97,7 +136,14 @@ export function FocusStudio({
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const publishLockRef = useRef(false);
+  const mountedRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const allSubjects = useMemo(
+    () => [...SUBJECT_OPTIONS, ...customSubjects],
+    [customSubjects]
+  );
+  const safePhotoUrl = photoDataUrl && isSafePhotoUrl(photoDataUrl) ? photoDataUrl : undefined;
 
   const localQuiz = useMemo(() => getRecallQuiz(subject), [subject]);
   const quiz: RemoteRecallQuiz = remoteQuiz ?? { ...localQuiz, source: 'local' };
@@ -107,13 +153,26 @@ export function FocusStudio({
   const coopPartner = preferredPartner ?? liveSquadmates[0];
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (showCustomInput) {
+      customInputRef.current?.focus();
+    }
+  }, [showCustomInput]);
+
+  useEffect(() => {
     if (step !== 'timer' || !running) return;
     if (segmentStartRef.current === null) {
       segmentStartRef.current = Date.now();
     }
     const id = window.setInterval(() => {
       const segmentSecs = segmentStartRef.current
-        ? Math.floor((Date.now() - segmentStartRef.current) / 1000)
+        ? Math.max(0, Math.floor((Date.now() - segmentStartRef.current) / 1000))
         : 0;
       setElapsedSeconds(accumulatedRef.current + segmentSecs);
     }, 500);
@@ -121,8 +180,13 @@ export function FocusStudio({
   }, [step, running]);
 
   useEffect(() => {
+    quizRequestRef.current += 1;
+    recapRequestRef.current += 1;
     setRemoteQuiz(null);
+    setLoadingQuiz(false);
     setSelectedQuizIdx(null);
+    setRecapRemote(null);
+    setVerifyingRecap(false);
   }, [subject]);
 
   const elapsedMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
@@ -147,9 +211,39 @@ export function FocusStudio({
 
   const canVerify =
     proofType === 'honor_only' ||
-    (proofType === 'photo' && Boolean(photoDataUrl)) ||
+    (proofType === 'photo' && Boolean(safePhotoUrl)) ||
     (proofType === 'ai_recap' && activeRecapCheck.verified) ||
     (proofType === 'ai_quiz' && quizPassed);
+
+  const handleAddCustomSubject = () => {
+    const cleaned = customSubjectDraft.trim().slice(0, MAX_CUSTOM_SUBJECT_LEN);
+    if (!cleaned) {
+      setCustomSubjectError('Enter a subject name first.');
+      return;
+    }
+    const exists = allSubjects.some((item) => item.toLowerCase() === cleaned.toLowerCase());
+    if (exists) {
+      const existing = allSubjects.find((item) => item.toLowerCase() === cleaned.toLowerCase());
+      setCustomSubjectError(`"${existing ?? cleaned}" is already in your subjects.`);
+      return;
+    }
+    const next = [...customSubjects, cleaned];
+    setCustomSubjects(next);
+    saveCustomSubjects(next);
+    setSubject(cleaned);
+    setCustomSubjectDraft('');
+    setCustomSubjectError(null);
+    setShowCustomInput(false);
+  };
+
+  const handleRemoveCustomSubject = (target: string) => {
+    const next = customSubjects.filter((item) => item !== target);
+    setCustomSubjects(next);
+    saveCustomSubjects(next);
+    if (subject === target) {
+      setSubject(SUBJECT_OPTIONS[0]);
+    }
+  };
 
   const handleShrinkTask = async () => {
     setShrinkingTask(true);
@@ -186,6 +280,7 @@ export function FocusStudio({
 
   const handleVerifyRecap = async (): Promise<RemoteVerificationResult> => {
     const trimmed = recapText.trim();
+    const reqId = ++recapRequestRef.current;
     setVerifyingRecap(true);
     try {
       const result = await verifyRecapRemote({
@@ -194,10 +289,14 @@ export function FocusStudio({
         goal: goalText.trim() || undefined,
         proofType: 'ai_recap',
       });
-      setRecapRemote({ text: trimmed, result });
+      if (mountedRef.current && reqId === recapRequestRef.current) {
+        setRecapRemote({ text: trimmed, result });
+      }
       return result;
     } finally {
-      setVerifyingRecap(false);
+      if (mountedRef.current && reqId === recapRequestRef.current) {
+        setVerifyingRecap(false);
+      }
     }
   };
 
@@ -217,7 +316,10 @@ export function FocusStudio({
   const handleToggleRunning = () => {
     if (running) {
       if (segmentStartRef.current !== null) {
-        accumulatedRef.current += Math.floor((Date.now() - segmentStartRef.current) / 1000);
+        accumulatedRef.current += Math.max(
+          0,
+          Math.floor((Date.now() - segmentStartRef.current) / 1000)
+        );
         segmentStartRef.current = null;
       }
       setElapsedSeconds(accumulatedRef.current);
@@ -232,7 +334,7 @@ export function FocusStudio({
     accumulatedRef.current += 25 * 60;
     const segmentSecs =
       running && segmentStartRef.current
-        ? Math.floor((Date.now() - segmentStartRef.current) / 1000)
+        ? Math.max(0, Math.floor((Date.now() - segmentStartRef.current) / 1000))
         : 0;
     setElapsedSeconds(accumulatedRef.current + segmentSecs);
   };
@@ -245,6 +347,12 @@ export function FocusStudio({
     setCompressingPhoto(true);
     try {
       const result = await compressProofImage(file);
+      if (!mountedRef.current) return;
+      if (!isSafePhotoUrl(result.dataUrl)) {
+        setPhotoError('Unsupported image format. Pick a JPG, PNG, or WebP photo.');
+        e.target.value = '';
+        return;
+      }
       const savedKB = Math.max(0, Math.round((result.originalKB - result.compressedKB) * 10) / 10);
       setPhotoDataUrl(result.dataUrl);
       setPhotoMeta(
@@ -258,12 +366,16 @@ export function FocusStudio({
           : `Proof photo ready (${result.compressedKB} KB).`
       );
     } catch (err) {
-      setPhotoError(
-        err instanceof Error ? err.message : 'Please select a valid image file.'
-      );
+      if (mountedRef.current) {
+        setPhotoError(
+          err instanceof Error ? err.message : 'Please select a valid image file.'
+        );
+      }
       e.target.value = '';
     } finally {
-      setCompressingPhoto(false);
+      if (mountedRef.current) {
+        setCompressingPhoto(false);
+      }
     }
   };
 
@@ -284,7 +396,7 @@ export function FocusStudio({
 
       const effectiveCanVerify =
         proofType === 'honor_only' ||
-        (proofType === 'photo' && Boolean(photoDataUrl)) ||
+        (proofType === 'photo' && Boolean(safePhotoUrl)) ||
         (proofType === 'ai_recap' && resolvedRecapCheck.verified) ||
         (proofType === 'ai_quiz' && quizPassed);
 
@@ -336,7 +448,7 @@ export function FocusStudio({
         createdAtLabel: 'Just now',
         timestampMs: Date.now(),
         visual: {
-          style: photoDataUrl
+          style: safePhotoUrl
             ? 'custom_photo'
             : subject === 'CS Systems'
             ? 'code'
@@ -355,7 +467,7 @@ export function FocusStudio({
             finalAward.ignitionBonusPts > 0 ? '+30 Fast-Start Ignition Bonus!' : 'Keep the streak alive',
           ],
           accentColor: effectiveProof === 'honor_only' ? '#f59e0b' : '#8b5cf6',
-          photoDataUrl,
+          photoDataUrl: safePhotoUrl,
         },
         vouchIds: [],
         capIds: [],
@@ -365,26 +477,37 @@ export function FocusStudio({
 
       onPublishReceipt(newReceipt, finalAward.rawMinutes, finalAward.ignitionBonusPts > 0);
       onClearPreferredPartner?.();
-      // Reset composer
+      // Reset composer cleanly for next session
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      quizRequestRef.current += 1;
+      recapRequestRef.current += 1;
       setGoalText('');
       setTinyStep(null);
       setTinyStepSource(null);
+      setProofType('ai_recap');
       setRecapText('');
       setRecapRemote(null);
+      setVerifyingRecap(false);
       setPhotoDataUrl(undefined);
       setPhotoMeta(null);
       setPhotoError(null);
       setSelectedQuizIdx(null);
       setRemoteQuiz(null);
+      setLoadingQuiz(false);
       accumulatedRef.current = 0;
       segmentStartRef.current = null;
       setupOpenedAtRef.current = Date.now();
+      setHeartbeatConfirmedAt(0);
       setStartedFastBonus(true);
       setElapsedSeconds(0);
       setStep('setup');
     } finally {
       publishLockRef.current = false;
-      setPublishing(false);
+      if (mountedRef.current) {
+        setPublishing(false);
+      }
     }
   };
 
@@ -393,24 +516,24 @@ export function FocusStudio({
       {/* Header */}
       <div className="border-subtle flex items-center justify-between gap-4 border-b px-6 py-4">
         <div className="flex items-center gap-2">
-          <h2 className="font-display text-primary text-base font-bold tracking-[-0.025em]">
+          <h2 className="font-display text-primary text-lg font-extrabold tracking-[-0.03em]">
             {step === 'setup' && 'New Focus Block'}
             {step === 'timer' && 'Focusing Now'}
             {step === 'checkout' && '15s Proof Checkout'}
           </h2>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+            className={`chip-stamp uppercase ${
               isDemoMode
-                ? 'border-hairline bg-elevated text-secondary'
-                : 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                ? ''
+                : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
             }`}
           >
             {!isDemoMode && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
-            {isDemoMode ? 'Demo' : 'Live'}
+            {isDemoMode ? 'DEMO' : 'LIVE'}
           </span>
         </div>
-        <span className="text-secondary text-[11px] font-medium tabular-nums">
-          Today {formatMinutes(currentUser.todayRawMinutes)} / {formatMinutes(squad.dailyCapMinutes)}
+        <span className="text-secondary font-mono text-[11px] font-medium tabular-nums">
+          {formatMinutes(currentUser.todayRawMinutes)} / {formatMinutes(squad.dailyCapMinutes)}
         </span>
       </div>
 
@@ -419,8 +542,8 @@ export function FocusStudio({
           {/* Fast-Start banner */}
           <div className="bg-elevated border-hairline flex items-center justify-between gap-4 rounded-xl border p-4">
             <div className="flex items-center gap-3">
-              <div className="bg-surface border-hairline text-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-full border">
-                <Zap className="h-4 w-4 text-amber-500" />
+              <div className="bg-surface border-hairline flex h-9 w-9 shrink-0 items-center justify-center rounded-full border">
+                <VouchEmoji name="spark" size={18} active />
               </div>
               <div>
                 <p className="text-primary text-xs font-bold tracking-[-0.01em]">
@@ -428,7 +551,7 @@ export function FocusStudio({
                 </p>
                 <p className="text-secondary mt-0.5 text-[11px] leading-[1.55] tabular-nums">
                   Start within 5 minutes to earn{' '}
-                  <span className="text-primary font-semibold">+30 pts</span>.
+                  <span className="text-primary font-mono font-semibold">+30 PTS</span>.
                 </p>
               </div>
             </div>
@@ -443,15 +566,25 @@ export function FocusStudio({
                 Eligible
               </label>
             ) : (
-              <span className="border-hairline bg-surface text-secondary shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold">
-                Auto-tracked
-              </span>
+              <span className="chip-stamp shrink-0">AUTO</span>
             )}
           </div>
 
           {/* Subject picker */}
           <div>
-            <label className="text-secondary mb-2 block text-xs font-semibold">Subject</label>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <label className="text-secondary text-xs font-semibold">Subject</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCustomInput((open) => !open);
+                  setCustomSubjectError(null);
+                }}
+                className="btn-stamp"
+              >
+                {showCustomInput ? 'CANCEL' : '+ CUSTOM'}
+              </button>
+            </div>
             <div className="flex flex-wrap gap-2">
               {SUBJECT_OPTIONS.map((opt) => (
                 <button
@@ -467,7 +600,90 @@ export function FocusStudio({
                   {opt}
                 </button>
               ))}
+              {customSubjects.map((opt) => {
+                const active = subject === opt;
+                return (
+                  <span
+                    key={`custom-${opt}`}
+                    className={`inline-flex items-center gap-1 rounded-full py-1 pl-3 pr-1.5 text-xs font-semibold transition duration-150 ease-out ${
+                      active
+                        ? 'bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'border-hairline bg-elevated text-secondary hover:text-primary border'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSubject(opt)}
+                      className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                    >
+                      {opt}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCustomSubject(opt)}
+                      aria-label={`Remove custom subject ${opt}`}
+                      className={`inline-flex h-4 w-4 items-center justify-center rounded-full transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+                        active
+                          ? 'hover:bg-white/20 dark:hover:bg-black/15'
+                          : 'hover:bg-zinc-300/70 dark:hover:bg-zinc-700'
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                );
+              })}
             </div>
+
+            {showCustomInput && (
+              <div className="mt-3 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={customInputRef}
+                    type="text"
+                    maxLength={MAX_CUSTOM_SUBJECT_LEN}
+                    value={customSubjectDraft}
+                    onChange={(e) => {
+                      setCustomSubjectDraft(e.target.value);
+                      if (customSubjectError) setCustomSubjectError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomSubject();
+                      } else if (e.key === 'Escape') {
+                        setShowCustomInput(false);
+                        setCustomSubjectDraft('');
+                        setCustomSubjectError(null);
+                      }
+                    }}
+                    placeholder="e.g., Microeconomics, Anatomy, Spanish IV"
+                    className="bg-elevated border-hairline text-primary placeholder:text-muted min-w-0 flex-1 rounded-xl border px-3.5 py-2 text-xs leading-[1.55] transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomSubject}
+                    className="btn-secondary shrink-0 px-3.5 py-2 text-xs"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  {customSubjectError ? (
+                    <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                      {customSubjectError}
+                    </p>
+                  ) : (
+                    <span className="text-muted text-[11px]">
+                      Saved on this device · press Enter to add
+                    </span>
+                  )}
+                  <span className="font-mono text-muted shrink-0 text-[10px] tabular-nums">
+                    {customSubjectDraft.length}/{MAX_CUSTOM_SUBJECT_LEN}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Goal input + Ignition Task Shrinker */}
@@ -480,14 +696,14 @@ export function FocusStudio({
                 type="button"
                 disabled={shrinkingTask}
                 onClick={handleShrinkTask}
-                className="text-secondary hover:text-primary inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-50"
+                className="btn-stamp"
               >
                 {shrinkingTask ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
-                  <Wand2 className="h-3.5 w-3.5" />
+                  <Wand2 className="h-3 w-3" />
                 )}
-                {shrinkingTask ? 'Shrinking...' : 'Shrink to 2 min'}
+                {shrinkingTask ? 'SHRINKING...' : 'SHRINK TO 2M'}
               </button>
             </div>
             <input
@@ -519,27 +735,33 @@ export function FocusStudio({
           {coopPartner && (
             preferredPartner ? (
               <div className="border-hairline bg-elevated flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs">
-                <span className="text-secondary leading-[1.55] tabular-nums">
-                  Co-Op tagged with{' '}
-                  <span className="text-primary font-semibold">@{preferredPartner.username}</span>{' '}
-                  — <span className="text-primary font-semibold">+10% bonus</span> locked in.
+                <span className="text-secondary inline-flex items-center gap-2 leading-[1.55] tabular-nums">
+                  <VouchEmoji name="coop" size={16} active />
+                  <span>
+                    Co-Op tagged with{' '}
+                    <span className="text-primary font-semibold">@{preferredPartner.username}</span>{' '}
+                    — <span className="text-primary font-mono font-semibold">+10%</span> locked in.
+                  </span>
                 </span>
                 {onClearPreferredPartner && (
                   <button
                     type="button"
                     onClick={onClearPreferredPartner}
                     aria-label="Clear co-op partner"
-                    className="text-muted hover:text-primary rounded-full p-1 transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                    className="btn-ghost p-1"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
             ) : (
-              <p className="text-secondary text-xs leading-[1.55] tabular-nums">
-                <span className="text-primary font-semibold">{coopPartner.username}</span> is live
-                right now — starting unlocks the{' '}
-                <span className="text-primary font-semibold">+10% Co-Op bonus</span>.
+              <p className="text-secondary inline-flex items-center gap-2 text-xs leading-[1.55] tabular-nums">
+                <VouchEmoji name="coop" size={15} active />
+                <span>
+                  <span className="text-primary font-semibold">{coopPartner.username}</span> is live
+                  — starting unlocks{' '}
+                  <span className="text-primary font-mono font-semibold">+10%</span> Co-Op bonus.
+                </span>
               </p>
             )
           )}
@@ -557,7 +779,7 @@ export function FocusStudio({
           <button
             type="button"
             onClick={handleStart}
-            className="ig-btn-gradient w-full rounded-xl py-3 text-sm font-bold text-white transition duration-150 ease-out hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.99]"
+            className="btn-primary w-full py-3"
           >
             Start Focus Block
           </button>
@@ -605,19 +827,19 @@ export function FocusStudio({
                 />
               </svg>
               <div className="absolute inset-4 flex flex-col items-center justify-center rounded-full">
-                <span className="text-muted text-[11px] font-semibold uppercase tracking-[0.06em]">
+                <span className="text-muted font-mono text-[10px] font-semibold uppercase tracking-[0.06em]">
                   {subject}
                 </span>
-                <span className="font-display text-primary mt-1.5 text-4xl font-extrabold tracking-[-0.03em] tabular-nums">
+                <span className="font-mono text-primary mt-1.5 text-[34px] font-bold tracking-[-0.03em] tabular-nums">
                   {formatTimer(elapsedSeconds)}
                 </span>
-                <span className="text-secondary mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium">
+                <span className="text-secondary mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.04em]">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       running ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'
                     }`}
                   />
-                  {running ? 'Heartbeat active' : 'Paused'}
+                  {running ? 'Active' : 'Paused'}
                 </span>
               </div>
             </div>
@@ -630,7 +852,7 @@ export function FocusStudio({
             <button
               type="button"
               onClick={() => setHeartbeatConfirmedAt(elapsedSeconds)}
-              className="border-hairline bg-elevated text-primary inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition duration-150 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+              className="btn-secondary rounded-full px-4 py-2 text-xs"
             >
               <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Still going? Tap to confirm
             </button>
@@ -640,7 +862,7 @@ export function FocusStudio({
             <button
               type="button"
               onClick={handleToggleRunning}
-              className="border-hairline bg-elevated text-primary inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition duration-150 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+              className="btn-secondary px-4 py-2.5 text-xs"
             >
               {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
               {running ? 'Pause' : 'Resume'}
@@ -650,10 +872,10 @@ export function FocusStudio({
               <button
                 type="button"
                 onClick={handleFastForwardDemo}
-                className="border-hairline text-secondary hover:text-primary inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold tabular-nums transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                className="btn-stamp px-3.5 py-2.5 tabular-nums"
                 title="Hackathon demo shortcut"
               >
-                <FastForward className="h-4 w-4" /> Demo +25m
+                <FastForward className="h-3.5 w-3.5" /> +25M DEMO
               </button>
             )}
 
@@ -661,14 +883,17 @@ export function FocusStudio({
               type="button"
               onClick={() => {
                 if (running && segmentStartRef.current !== null) {
-                  accumulatedRef.current += Math.floor((Date.now() - segmentStartRef.current) / 1000);
+                  accumulatedRef.current += Math.max(
+                    0,
+                    Math.floor((Date.now() - segmentStartRef.current) / 1000)
+                  );
                   segmentStartRef.current = null;
                   setElapsedSeconds(accumulatedRef.current);
                 }
                 setRunning(false);
                 setStep('checkout');
               }}
-              className="ig-btn-gradient rounded-xl px-5 py-2.5 text-xs font-bold text-white transition duration-150 ease-out hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98]"
+              className="btn-primary px-5 py-2.5 text-xs"
             >
               Finish & Post Proof
             </button>
@@ -743,14 +968,16 @@ export function FocusStudio({
                     type="button"
                     disabled={verifyingRecap || !recapText.trim()}
                     onClick={() => void handleVerifyRecap()}
-                    className="border-hairline bg-elevated text-primary inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[10px] font-semibold transition duration-150 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-40"
+                    className="btn-stamp"
                   >
                     {verifyingRecap ? (
                       <>
-                        <Loader2 className="h-3 w-3 animate-spin" /> Checking...
+                        <Loader2 className="h-3 w-3 animate-spin" /> CHECKING...
                       </>
                     ) : (
-                      'Verify w/ AI'
+                      <>
+                        <VouchEmoji name="vouch" size={12} active /> VERIFY W/ AI
+                      </>
                     )}
                   </button>
                 </div>
@@ -763,14 +990,14 @@ export function FocusStudio({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                 onChange={handlePhotoUpload}
                 className="hidden"
               />
-              {photoDataUrl ? (
+              {safePhotoUrl ? (
                 <div className="border-hairline relative overflow-hidden rounded-xl border">
                   <img
-                    src={photoDataUrl}
+                    src={safePhotoUrl}
                     alt="Uploaded proof"
                     className="aspect-[4/3] w-full object-cover"
                   />
@@ -835,10 +1062,10 @@ export function FocusStudio({
                   type="button"
                   disabled={loadingQuiz}
                   onClick={() => void handleLoadRemoteQuiz()}
-                  className="text-secondary hover:text-primary inline-flex items-center gap-1 text-[11px] font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-50"
+                  className="btn-stamp"
                 >
                   <RefreshCw className={`h-3 w-3 ${loadingQuiz ? 'animate-spin' : ''}`} />
-                  {loadingQuiz ? 'Generating...' : 'New Q'}
+                  {loadingQuiz ? 'GENERATING...' : 'NEW Q'}
                 </button>
               </div>
               <p className="text-primary text-sm font-semibold leading-[1.45]">{quiz.question}</p>
@@ -848,7 +1075,7 @@ export function FocusStudio({
                   const isCorrect = idx === quiz.correctIndex;
                   return (
                     <button
-                      key={opt}
+                      key={`${idx}-${opt}`}
                       type="button"
                       onClick={() => setSelectedQuizIdx(idx)}
                       className={`w-full rounded-lg border px-3.5 py-2.5 text-left text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
@@ -871,30 +1098,33 @@ export function FocusStudio({
           )}
 
           {proofType === 'honor_only' && (
-            <div className="border-hairline bg-elevated text-secondary rounded-xl border p-4 text-xs leading-[1.55] tabular-nums">
-              No shame when you're exhausted — Honor Only still saves your momentum at{' '}
-              <strong className="text-primary">0.5× points</strong>. Verified sessions unlock 100%.
+            <div className="border-hairline bg-elevated text-secondary flex items-start gap-2.5 rounded-xl border p-4 text-xs leading-[1.55] tabular-nums">
+              <VouchEmoji name="cap" size={16} active className="mt-0.5 shrink-0" />
+              <span>
+                No shame when you're exhausted — Honor Only still saves your momentum at{' '}
+                <strong className="text-primary font-mono">0.5× PTS</strong>. Verified sessions unlock 100%.
+              </span>
             </div>
           )}
 
           {/* Points Breakdown */}
           <div className="border-hairline bg-elevated flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4">
-            <div className="space-y-0.5 tabular-nums">
+            <div className="space-y-0.5 font-mono tabular-nums">
               <p className="text-muted text-[11px] font-medium">
                 {elapsedMinutes}m logged · {awardPreview.billableMinutes}m billable
-                {awardPreview.wasCapped ? ' (capped)' : ''}
+                {awardPreview.wasCapped ? ' · CAP' : ''}
               </p>
-              <p className="text-secondary text-xs font-medium">
+              <p className="text-secondary text-[11px] font-medium">
                 {awardPreview.basePts} base
-                {awardPreview.ignitionBonusPts > 0 ? ` + ${awardPreview.ignitionBonusPts} ignition` : ''}
-                {awardPreview.coopBonusPts > 0 ? ` + ${awardPreview.coopBonusPts} co-op` : ''}
+                {awardPreview.ignitionBonusPts > 0 ? ` + ${awardPreview.ignitionBonusPts} ign` : ''}
+                {awardPreview.coopBonusPts > 0 ? ` + ${awardPreview.coopBonusPts} coop` : ''}
               </p>
             </div>
-            <div className="text-right tabular-nums">
-              <span className="font-display text-primary text-2xl font-extrabold tracking-[-0.03em]">
+            <div className="text-right font-mono tabular-nums">
+              <span className="text-primary text-2xl font-bold tracking-[-0.03em]">
                 +{awardPreview.totalAwardedPts}
               </span>
-              <span className="text-muted ml-1 text-xs font-semibold">pts</span>
+              <span className="text-muted ml-1 text-[11px] font-semibold">PTS</span>
             </div>
           </div>
 
@@ -902,7 +1132,7 @@ export function FocusStudio({
             <button
               type="button"
               onClick={() => setStep('timer')}
-              className="border-hairline bg-elevated text-primary rounded-xl border px-4 py-3 text-xs font-semibold transition duration-150 ease-out hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+              className="btn-secondary px-4 py-3 text-xs"
             >
               Back
             </button>
@@ -910,7 +1140,7 @@ export function FocusStudio({
               type="button"
               disabled={publishing || verifyingRecap || compressingPhoto}
               onClick={() => void handlePublish()}
-              className="ig-btn-gradient flex-1 rounded-xl py-3 text-sm font-bold text-white transition duration-150 ease-out hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.99] disabled:opacity-60"
+              className="btn-primary flex-1 py-3"
             >
               {publishing || verifyingRecap
                 ? 'Posting Receipt...'
