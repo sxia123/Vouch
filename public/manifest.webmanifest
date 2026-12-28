@@ -1,0 +1,25 @@
+{
+  "name": "Vouch — No-Cap Study Squads",
+  "short_name": "Vouch",
+  "description": "An Instagram-inspired anti-procrastination squad feed with daily caps, comeback bonuses, and lightweight proof of work.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#d62976",
+  "background_color": "#fafafa",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

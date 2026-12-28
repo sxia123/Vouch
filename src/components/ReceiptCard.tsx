@@ -7,6 +7,7 @@ import {
   Heart,
   MessageCircle,
   Send,
+  ShieldAlert,
   Sparkles,
   Users,
   Zap,
@@ -28,6 +29,7 @@ interface ReceiptCardProps {
   onToggleBookmark: (receiptId: string) => void;
   onAddComment: (receiptId: string, text: string) => void;
   onOpenStory: (memberId: string) => void;
+  onResolveCap?: (receipt: Receipt) => void;
 }
 
 export function ReceiptCard({
@@ -40,6 +42,7 @@ export function ReceiptCard({
   onToggleBookmark,
   onAddComment,
   onOpenStory,
+  onResolveCap,
 }: ReceiptCardProps) {
   const [commentText, setCommentText] = useState('');
   const [showComments, setShowComments] = useState(receipt.comments.length <= 2);
@@ -209,6 +212,17 @@ export function ReceiptCard({
               <span className="ml-0.5 text-[11px] opacity-90">{receipt.capIds.length}</span>
             )}
           </button>
+
+          {receipt.capIds.length > 0 && receipt.authorId === currentUserId && onResolveCap && (
+            <button
+              type="button"
+              onClick={() => onResolveCap(receipt)}
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-700 transition hover:bg-amber-500/25 active:scale-95 dark:text-amber-300"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Resolve Cap?
+            </button>
+          )}
         </div>
 
         <button

@@ -4,6 +4,7 @@ import {
   Copy,
   Flame,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
   Trophy,
   Users,
@@ -18,6 +19,7 @@ interface LeaderboardViewProps {
   onChangeDailyCap: (minutes: number) => void;
   onCopyInvite: () => void;
   onOpenStory: (memberId: string) => void;
+  onOpenWrapped: () => void;
 }
 
 type SortMode = 'total' | 'improved' | 'consistency';
@@ -28,6 +30,7 @@ export function LeaderboardView({
   onChangeDailyCap,
   onCopyInvite,
   onOpenStory,
+  onOpenWrapped,
 }: LeaderboardViewProps) {
   const [sortMode, setSortMode] = useState<SortMode>('total');
   const [copied, setCopied] = useState(false);
@@ -69,14 +72,24 @@ export function LeaderboardView({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="bg-elevated text-primary hover:opacity-90 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copied ? 'Copied!' : squad.inviteCode}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenWrapped}
+              className="ig-btn-gradient inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-95"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Weekly Wrapped</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="bg-elevated text-primary hover:opacity-90 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copied ? 'Copied!' : squad.inviteCode}</span>
+            </button>
+          </div>
         </div>
 
         {/* Shared Co-Op Bar */}

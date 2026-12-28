@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Home,
@@ -23,10 +23,11 @@ import {
   type AppState,
   clearLiveState,
   DEMO_STORAGE_KEY,
+  getInitials,
   getTodayWeekdayIndex,
+  LIVE_STORAGE_KEY,
   loadLiveState,
   MODE_STORAGE_KEY,
-  saveLiveState,
 } from './lib/storage';
 import { StoryTray } from './components/StoryTray';
 import { StoryViewer } from './components/StoryViewer';
@@ -40,8 +41,31 @@ import { Avatar } from './components/Avatar';
 import { VouchLogoMark, VouchWordmark } from './components/VouchLogo';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { LiveOnboarding } from './components/LiveOnboarding';
+import { WrappedModal } from './components/WrappedModal';
+import { EditProfileModal, type EditProfileUpdates } from './components/EditProfileModal';
+import { CapResolveModal } from './components/CapResolveModal';
 
 const THEME_KEY = 'vouch_theme';
+
+function readJoinCodeFromUrl(): string | null {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('join');
+    const cleaned = raw?.trim().toUpperCase() ?? '';
+    return cleaned.length > 0 ? cleaned : null;
+  } catch {
+    return null;
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  if (!(err instanceof DOMException)) return false;
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014
+  );
+}
 
 function loadDemoState(): AppState {
   try {
@@ -64,7 +88,10 @@ function loadDemoState(): AppState {
   };
 }
 
-function loadInitialMode(): AppMode {
+function loadInitialMode(hasJoinInvite: boolean): AppMode {
+  if (hasJoinInvite && !loadLiveState()) {
+    return 'live';
+  }
   try {
     const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
     if (saved === 'live' || saved === 'demo') return saved;
@@ -75,14 +102,20 @@ function loadInitialMode(): AppMode {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<AppMode>(() => loadInitialMode());
+  const [inviteJoinCode, setInviteJoinCode] = useState<string | null>(() => readJoinCodeFromUrl());
+  const [mode, setMode] = useState<AppMode>(() => loadInitialMode(Boolean(readJoinCodeFromUrl())));
   const [demoState, setDemoState] = useState<AppState>(() => loadDemoState());
   const [liveState, setLiveState] = useState<AppState | null>(() => loadLiveState());
 
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [storyMemberId, setStoryMemberId] = useState<string | null>(null);
+  const [showWrapped, setShowWrapped] = useState(false);
+  const [showEditProfile, setShowEditProfile] = useState(false);
+  const [resolvingReceipt, setResolvingReceipt] = useState<Receipt | null>(null);
+  const [coopPartnerId, setCoopPartnerId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [showConfetti, setShowConfetti] = useState(false);
+  const quotaWarnedRef = useRef(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_KEY) === 'dark';
@@ -90,6 +123,29 @@ export default function App() {
       return false;
     }
   });
+
+  const showToast = (message: string) => {
+    setToast(message);
+    window.setTimeout(() => {
+      setToast((curr) => (curr === message ? null : curr));
+    }, 2800);
+  };
+
+  const persistStateSafely = (key: string, payload: AppState) => {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(payload));
+      quotaWarnedRef.current = false;
+    } catch (err) {
+      if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        showToast(
+          isQuotaError(err)
+            ? 'Storage full — delete old photos or connect Supabase for cloud sync.'
+            : 'Could not save locally — check browser storage settings.'
+        );
+      }
+    }
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -109,23 +165,12 @@ export default function App() {
   }, [mode]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(demoState));
-    } catch {
-      // Ignore quota errors
-    }
+    persistStateSafely(DEMO_STORAGE_KEY, demoState);
   }, [demoState]);
 
   useEffect(() => {
-    if (liveState) saveLiveState(liveState);
+    if (liveState) persistStateSafely(LIVE_STORAGE_KEY, liveState);
   }, [liveState]);
-
-  const showToast = (message: string) => {
-    setToast(message);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === message ? null : curr));
-    }, 2500);
-  };
 
   const switchMode = (nextMode: AppMode) => {
     if (nextMode === mode) return;
@@ -151,9 +196,20 @@ export default function App() {
   if (mode === 'live' && !liveState) {
     return (
       <LiveOnboarding
+        initialJoinCode={inviteJoinCode}
         onComplete={(initial) => {
           setLiveState(initial);
-          saveLiveState(initial);
+          persistStateSafely(LIVE_STORAGE_KEY, initial);
+          if (inviteJoinCode) {
+            setInviteJoinCode(null);
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('join');
+              window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            } catch {
+              // Ignore history errors
+            }
+          }
           setActiveTab('home');
           setShowConfetti(true);
           window.setTimeout(() => setShowConfetti(false), 1100);
@@ -324,9 +380,93 @@ export default function App() {
     showToast(`Daily healthy cap set to ${minutes / 60} hours.`);
   };
 
+  const handleSaveProfile = (updates: EditProfileUpdates) => {
+    updateState((prev) => ({
+      ...prev,
+      squad: {
+        ...prev.squad,
+        name: updates.squadName,
+        dailyCapMinutes: updates.dailyCapMinutes,
+      },
+      members: prev.members.map((m) =>
+        m.id === currentUser.id
+          ? {
+              ...m,
+              displayName: updates.displayName,
+              initials: getInitials(updates.displayName),
+              major: updates.major,
+              bio: updates.bio,
+              avatarGradient: updates.avatarGradient,
+            }
+          : m
+      ),
+    }));
+    setShowEditProfile(false);
+    showToast('Profile & squad settings updated!');
+  };
+
+  const handleResolveCap = (receiptId: string, note: string, photoDataUrl?: string) => {
+    const cleanNote = note.trim();
+    updateState((prev) => ({
+      ...prev,
+      receipts: prev.receipts.map((r) => {
+        if (r.id !== receiptId) return r;
+        const nextComments = [
+          ...r.comments,
+          {
+            id: `c-${Date.now()}`,
+            authorId: currentUser.id,
+            text: cleanNote
+              ? `Resolved Cap?: ${cleanNote}`
+              : 'Resolved Cap?: attached extra proof photo!',
+            createdAt: 'now',
+          },
+        ];
+        return {
+          ...r,
+          capIds: [],
+          verificationMultiplier: 1.0,
+          aiFeedback: 'Cap? resolved with extra proof — Verified (1.0×).',
+          visual: photoDataUrl
+            ? {
+                ...r.visual,
+                style: 'custom_photo',
+                photoDataUrl,
+              }
+            : r.visual,
+          comments: nextComments,
+        };
+      }),
+      activities: [
+        {
+          id: `a-${Date.now()}`,
+          actorId: currentUser.id,
+          type: 'verified',
+          text: cleanNote
+            ? `resolved a Cap? challenge: "${cleanNote}"`
+            : 'resolved a Cap? challenge with a proof photo.',
+          timeLabel: 'now',
+          bucket: 'Today',
+          receiptId,
+        },
+        ...prev.activities,
+      ],
+    }));
+    setResolvingReceipt(null);
+    showToast('Cap? resolved — receipt verified (1.0×)!');
+  };
+
+  const handleJoinBlock = (member: Member) => {
+    setCoopPartnerId(member.id);
+    setStoryMemberId(null);
+    setActiveTab('focus');
+    showToast(`Tagged @${member.username} for Co-Op (+10% bonus ready)!`);
+  };
+
   const handleCopyInvite = () => {
-    navigator.clipboard?.writeText(state.squad.inviteCode).catch(() => {});
-    showToast(`Invite code ${state.squad.inviteCode} copied!`);
+    const inviteUrl = `${window.location.origin}/?join=${state.squad.inviteCode}`;
+    navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+    showToast(`Invite link copied! (${state.squad.inviteCode})`);
   };
 
   const handleResetCurrentMode = () => {
@@ -559,6 +699,7 @@ export default function App() {
                           onToggleBookmark={handleToggleBookmark}
                           onAddComment={handleAddComment}
                           onOpenStory={openStory}
+                          onResolveCap={(r) => setResolvingReceipt(r)}
                         />
                       );
                     })}
@@ -574,6 +715,7 @@ export default function App() {
                 onChangeDailyCap={handleChangeDailyCap}
                 onCopyInvite={handleCopyInvite}
                 onOpenStory={openStory}
+                onOpenWrapped={() => setShowWrapped(true)}
               />
             )}
 
@@ -583,6 +725,9 @@ export default function App() {
                 squad={state.squad}
                 liveSquadmates={liveSquadmates}
                 isDemoMode={mode === 'demo'}
+                preferredPartnerId={coopPartnerId}
+                onClearPreferredPartner={() => setCoopPartnerId(null)}
+                onToast={showToast}
                 onPublishReceipt={handlePublishReceipt}
               />
             )}
@@ -605,6 +750,7 @@ export default function App() {
                 squad={state.squad}
                 receipts={state.receipts}
                 onStartFocus={() => setActiveTab('focus')}
+                onEditProfile={() => setShowEditProfile(true)}
                 onCopyInvite={handleCopyInvite}
               />
             )}
@@ -620,6 +766,7 @@ export default function App() {
             onOpenProfile={() => setActiveTab('profile')}
             onOpenStory={openStory}
             onStartFocus={() => setActiveTab('focus')}
+            onJoinBlock={handleJoinBlock}
           />
         </div>
       </main>
@@ -668,6 +815,37 @@ export default function App() {
             handleAddComment(receiptId, text);
             showToast('Reply posted to receipt!');
           }}
+          onJoinBlock={handleJoinBlock}
+        />
+      )}
+
+      {/* Weekly Wrapped Story Modal */}
+      {showWrapped && (
+        <WrappedModal
+          squad={state.squad}
+          entries={leaderboardEntries}
+          receipts={state.receipts}
+          onClose={() => setShowWrapped(false)}
+          onCopySummary={() => showToast('Weekly Wrapped summary copied!')}
+        />
+      )}
+
+      {/* Edit Profile & Squad Settings Modal */}
+      {showEditProfile && (
+        <EditProfileModal
+          member={currentUser}
+          squad={state.squad}
+          onSave={handleSaveProfile}
+          onClose={() => setShowEditProfile(false)}
+        />
+      )}
+
+      {/* Closed Cap? Resolution Modal */}
+      {resolvingReceipt && (
+        <CapResolveModal
+          receipt={resolvingReceipt}
+          onResolve={handleResolveCap}
+          onClose={() => setResolvingReceipt(null)}
         />
       )}
 

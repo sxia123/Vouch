@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { ArrowRight, Check, Cloud, HardDrive, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import type { Member, SquadConfig } from '../types';
 import {
   AVATAR_GRADIENTS,
@@ -7,14 +7,22 @@ import {
   generateInviteCode,
   getInitials,
 } from '../lib/storage';
+import { getSupabaseStatus } from '../lib/supabase';
 import { VouchLogoMark } from './VouchLogo';
 
 interface LiveOnboardingProps {
   onComplete: (initialState: AppState) => void;
   onSwitchToDemo: () => void;
+  initialJoinCode?: string | null;
 }
 
-export function LiveOnboarding({ onComplete, onSwitchToDemo }: LiveOnboardingProps) {
+export function LiveOnboarding({
+  onComplete,
+  onSwitchToDemo,
+  initialJoinCode,
+}: LiveOnboardingProps) {
+  const normalizedInvite = initialJoinCode?.trim().toUpperCase() ?? '';
+  const supabaseStatus = getSupabaseStatus();
   const [step, setStep] = useState<'profile' | 'squad'>('profile');
 
   // Profile fields
@@ -25,10 +33,12 @@ export function LiveOnboarding({ onComplete, onSwitchToDemo }: LiveOnboardingPro
   const [avatarGradient, setAvatarGradient] = useState(AVATAR_GRADIENTS[0]);
 
   // Squad fields
-  const [squadAction, setSquadAction] = useState<'create' | 'join'>('create');
+  const [squadAction, setSquadAction] = useState<'create' | 'join'>(
+    normalizedInvite ? 'join' : 'create'
+  );
   const [squadName, setSquadName] = useState('');
   const [dailyCapMinutes, setDailyCapMinutes] = useState(360);
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(normalizedInvite);
   const [error, setError] = useState<string | null>(null);
 
   const sanitizedUsername = username
@@ -133,8 +143,34 @@ export function LiveOnboarding({ onComplete, onSwitchToDemo }: LiveOnboardingPro
             Welcome to Vouch
           </h1>
           <p className="text-secondary mt-1 text-xs">
-            Live Mode · real timers, zero fake data, saved locally in your browser.
+            Live Mode · real timers, zero fake data,{' '}
+            {supabaseStatus.configured ? 'ready for cloud sync.' : 'saved locally in your browser.'}
           </p>
+          <div
+            className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+              supabaseStatus.configured
+                ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-hairline bg-elevated text-secondary'
+            }`}
+            title={supabaseStatus.message}
+          >
+            {supabaseStatus.configured ? (
+              <>
+                <Cloud className="h-3 w-3 text-emerald-500" />
+                <span>Cloud Sync Ready</span>
+              </>
+            ) : (
+              <>
+                <HardDrive className="h-3 w-3 text-muted" />
+                <span>Local Storage · see SUPABASE_SETUP.md</span>
+              </>
+            )}
+          </div>
+          {normalizedInvite && (
+            <div className="mt-3 w-full rounded-xl border border-[#0095f6]/25 bg-[#0095f6]/10 px-3 py-2 text-xs font-semibold text-[#0095f6]">
+              Invited to squad <span className="font-mono font-extrabold">{normalizedInvite}</span> — finish setup to join!
+            </div>
+          )}
         </div>
 
         {/* Step dots */}
@@ -325,7 +361,9 @@ export function LiveOnboarding({ onComplete, onSwitchToDemo }: LiveOnboardingPro
                 <p className="text-muted mt-2 flex items-start gap-1.5 text-[11px]">
                   <Users className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
-                    Saves locally in this browser for now. Multi-device friend syncing activates once Supabase is connected.
+                    {supabaseStatus.configured
+                      ? 'Supabase is configured — your squad code is ready for cloud sync.'
+                      : 'Saves locally in this browser for now. Multi-device friend syncing activates once Supabase is connected.'}
                   </span>
                 </p>
               </div>

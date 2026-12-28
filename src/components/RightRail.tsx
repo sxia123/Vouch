@@ -1,7 +1,8 @@
-import { ArrowRight, Flame, ShieldCheck, Trophy } from 'lucide-react';
+import { ArrowRight, Cloud, Flame, HardDrive, ShieldCheck, Trophy, Users } from 'lucide-react';
 import type { LeaderboardEntry, Member, SquadConfig } from '../types';
 import type { AppMode } from '../lib/storage';
 import { formatMinutes } from '../lib/scoring';
+import { getSupabaseStatus } from '../lib/supabase';
 import { Avatar } from './Avatar';
 
 interface RightRailProps {
@@ -13,6 +14,7 @@ interface RightRailProps {
   onOpenProfile: () => void;
   onOpenStory: (memberId: string) => void;
   onStartFocus: () => void;
+  onJoinBlock?: (member: Member) => void;
 }
 
 export function RightRail({
@@ -24,11 +26,13 @@ export function RightRail({
   onOpenProfile,
   onOpenStory,
   onStartFocus,
+  onJoinBlock,
 }: RightRailProps) {
   const squadTotalPts = entries.reduce((sum, e) => sum + e.totalPts, 0);
   const coopPct = Math.min(100, Math.round((squadTotalPts / squad.weeklyCoopTargetPts) * 100));
   const capPct = Math.min(100, Math.round((currentUser.todayRawMinutes / squad.dailyCapMinutes) * 100));
   const liveNow = entries.filter((e) => e.member.isLive && !e.member.isCurrentUser);
+  const supabaseStatus = getSupabaseStatus();
 
   return (
     <aside className="sticky top-6 hidden w-[300px] shrink-0 space-y-5 xl:block">
@@ -150,13 +154,69 @@ export function RightRail({
 
       {/* Live Right Now */}
       {liveNow.length > 0 && (
-        <div className="border-subtle border-t pt-3">
-          <p className="text-muted text-[11px]">
+        <div className="border-subtle space-y-2.5 border-t pt-3">
+          <p className="text-secondary text-[11px] font-bold">
             <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-rose-500" />
-            {liveNow.length} squadmates focusing right now
+            {liveNow.length} squadmate{liveNow.length === 1 ? '' : 's'} focusing now
           </p>
+          <div className="space-y-2">
+            {liveNow.slice(0, 3).map(({ member }) => (
+              <div
+                key={member.id}
+                className="bg-surface border-hairline flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenStory(member.id)}
+                  className="flex min-w-0 items-center gap-2 text-left"
+                >
+                  <Avatar member={member} size="xs" ring="live" />
+                  <div className="min-w-0">
+                    <p className="text-primary truncate text-[11px] font-bold">
+                      {member.username}
+                    </p>
+                    <p className="text-muted truncate text-[10px]">
+                      {member.liveSubject ?? 'Focusing'}
+                    </p>
+                  </div>
+                </button>
+                {onJoinBlock && (
+                  <button
+                    type="button"
+                    onClick={() => onJoinBlock(member)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/12 px-2.5 py-1 text-[10px] font-extrabold text-violet-600 transition hover:bg-violet-500/20 active:scale-95 dark:text-violet-300"
+                  >
+                    <Users className="h-2.5 w-2.5" />
+                    Join Block
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
+
+      {/* Supabase Sync Status Chip */}
+      <div
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+          supabaseStatus.configured
+            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'border-hairline bg-elevated text-secondary'
+        }`}
+        title={supabaseStatus.message}
+      >
+        {supabaseStatus.configured ? (
+          <>
+            <Cloud className="h-3 w-3 text-emerald-500" />
+            <span>Cloud Sync Ready</span>
+          </>
+        ) : (
+          <>
+            <HardDrive className="h-3 w-3 text-muted" />
+            <span>Local Storage · see SUPABASE_SETUP.md</span>
+          </>
+        )}
+      </div>
 
       <p className="text-muted text-[10px] leading-relaxed">
         Vouch ({mode === 'live' ? 'Live Mode' : 'Demo Mode'}) · No-cap study proof for small friend squads.

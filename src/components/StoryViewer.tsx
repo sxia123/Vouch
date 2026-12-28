@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pause, Play, Send, X, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play, Send, Users, X, Zap } from 'lucide-react';
 import type { Member, Receipt } from '../types';
 import { Avatar } from './Avatar';
 
@@ -10,6 +10,7 @@ interface StoryViewerProps {
   onClose: () => void;
   onSendReaction: (memberId: string, emoji: string, receiptId?: string) => void;
   onSendReply: (receiptId: string, text: string) => void;
+  onJoinBlock?: (member: Member) => void;
 }
 
 const QUICK_EMOJIS = ['🔥', '💯', '👏', '🧢'];
@@ -22,6 +23,7 @@ export function StoryViewer({
   onClose,
   onSendReaction,
   onSendReply,
+  onJoinBlock,
 }: StoryViewerProps) {
   const storyQueue = members.filter((m) => !m.isCurrentUser);
   const startIdx = Math.max(
@@ -177,7 +179,7 @@ export function StoryViewer({
             className="absolute inset-y-0 right-0 w-1/3"
           />
 
-          <div className="pointer-events-none w-full max-w-[300px] rounded-3xl border border-white/25 bg-white/15 p-5 text-white shadow-xl backdrop-blur-md">
+          <div className="pointer-events-auto relative z-20 w-full max-w-[300px] rounded-3xl border border-white/25 bg-white/15 p-5 text-white shadow-xl backdrop-blur-md">
             {activeMember.isLive ? (
               <>
                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wide">
@@ -187,6 +189,16 @@ export function StoryViewer({
                 <p className="mt-1 text-sm text-white/85">
                   {activeMember.liveMinutes}m into current block · streak {activeMember.streakDays}d
                 </p>
+                {onJoinBlock && (
+                  <button
+                    type="button"
+                    onClick={() => onJoinBlock(activeMember)}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-extrabold text-neutral-900 shadow-lg transition hover:scale-[1.02] hover:bg-white/95 active:scale-95"
+                  >
+                    <Users className="h-3.5 w-3.5 text-violet-600" />
+                    Join Block (+10% Co-Op)
+                  </button>
+                )}
               </>
             ) : latestReceipt ? (
               <>

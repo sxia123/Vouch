@@ -1,4 +1,4 @@
-import { Bookmark, Flame, Grid3X3, ShieldCheck, TrendingUp } from 'lucide-react';
+import { Bookmark, Flame, Grid3X3, Pencil, ShieldCheck, TrendingUp } from 'lucide-react';
 import { useState } from 'react';
 import type { LeaderboardEntry, Member, Receipt, SquadConfig } from '../types';
 import { formatMinutes } from '../lib/scoring';
@@ -11,6 +11,7 @@ interface ProfileViewProps {
   squad: SquadConfig;
   receipts: Receipt[];
   onStartFocus: () => void;
+  onEditProfile: () => void;
   onCopyInvite: () => void;
 }
 
@@ -22,6 +23,7 @@ export function ProfileView({
   squad,
   receipts,
   onStartFocus,
+  onEditProfile,
   onCopyInvite,
 }: ProfileViewProps) {
   const [gridTab, setGridTab] = useState<'posts' | 'saved'>('posts');
@@ -82,20 +84,28 @@ export function ProfileView({
           <p className="text-secondary text-xs leading-relaxed">{member.bio}</p>
         </div>
 
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={onStartFocus}
-            className="flex-1 rounded-lg bg-[#0095f6] py-2 text-xs font-bold text-white hover:bg-[#1877f2]"
+            className="min-w-[130px] flex-1 rounded-lg bg-[#0095f6] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#1877f2] active:scale-[0.98]"
           >
             Start Focus Block
           </button>
           <button
             type="button"
-            onClick={onCopyInvite}
-            className="bg-elevated text-primary flex-1 rounded-lg py-2 text-xs font-bold hover:opacity-90"
+            onClick={onEditProfile}
+            className="bg-elevated text-primary inline-flex min-w-[110px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition hover:opacity-90 active:scale-[0.98]"
           >
-            Share Invite ({squad.inviteCode})
+            <Pencil className="h-3.5 w-3.5" />
+            Edit Profile
+          </button>
+          <button
+            type="button"
+            onClick={onCopyInvite}
+            className="bg-elevated text-primary min-w-[120px] flex-1 rounded-lg px-3 py-2 text-xs font-bold transition hover:opacity-90 active:scale-[0.98]"
+          >
+            Invite ({squad.inviteCode})
           </button>
         </div>
 

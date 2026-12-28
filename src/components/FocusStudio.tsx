@@ -3,40 +3,76 @@ import {
   Camera,
   CheckCircle2,
   FastForward,
+  Loader2,
   Pause,
   Play,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   Upload,
   Wand2,
+  X,
   Zap,
 } from 'lucide-react';
 import type { Member, ProofType, Receipt, SquadConfig } from '../types';
 import { SUBJECT_OPTIONS } from '../data/seed';
+import { compressProofImage } from '../lib/image';
 import { calculateSessionAward, formatMinutes, formatTimer } from '../lib/scoring';
-import { getRecallQuiz, shrinkTaskToFirstStep, verifyRecapLocally } from '../lib/verify';
+import { getRecallQuiz, verifyRecapLocally } from '../lib/verify';
+import {
+  generateQuizRemote,
+  type RemoteRecallQuiz,
+  type RemoteVerificationResult,
+  shrinkTaskRemote,
+  verifyRecapRemote,
+  type VerifySource,
+} from '../lib/verifyClient';
 
 interface FocusStudioProps {
   currentUser: Member;
   squad: SquadConfig;
   liveSquadmates: Member[];
   isDemoMode: boolean;
+  preferredPartnerId?: string | null;
+  onClearPreferredPartner?: () => void;
+  onToast?: (message: string) => void;
   onPublishReceipt: (receipt: Receipt, durationMinutes: number, startedFastBonus: boolean) => void;
 }
 
 type StudioStep = 'setup' | 'timer' | 'checkout';
+
+function SourceBadge({ source }: { source: VerifySource }) {
+  const isGemini = source === 'gemini';
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+        isGemini
+          ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+          : 'bg-neutral-500/12 text-secondary'
+      }`}
+    >
+      <Sparkles className="h-2.5 w-2.5" />
+      {isGemini ? 'Gemini AI' : 'Local Check'}
+    </span>
+  );
+}
 
 export function FocusStudio({
   currentUser,
   squad,
   liveSquadmates,
   isDemoMode,
+  preferredPartnerId,
+  onClearPreferredPartner,
+  onToast,
   onPublishReceipt,
 }: FocusStudioProps) {
   const [step, setStep] = useState<StudioStep>('setup');
   const [subject, setSubject] = useState(SUBJECT_OPTIONS[0]);
   const [goalText, setGoalText] = useState('');
   const [tinyStep, setTinyStep] = useState<string | null>(null);
+  const [tinyStepSource, setTinyStepSource] = useState<VerifySource | null>(null);
+  const [shrinkingTask, setShrinkingTask] = useState(false);
   const [startedFastBonus, setStartedFastBonus] = useState(true);
   const setupOpenedAtRef = useRef<number>(Date.now());
 
@@ -50,12 +86,29 @@ export function FocusStudio({
   // Checkout state
   const [proofType, setProofType] = useState<ProofType>('ai_recap');
   const [recapText, setRecapText] = useState('');
+  const [recapRemote, setRecapRemote] = useState<{
+    text: string;
+    result: RemoteVerificationResult;
+  } | null>(null);
+  const [verifyingRecap, setVerifyingRecap] = useState(false);
+
   const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
+  const [remoteQuiz, setRemoteQuiz] = useState<RemoteRecallQuiz | null>(null);
+  const [loadingQuiz, setLoadingQuiz] = useState(false);
+  const quizRequestRef = useRef(0);
+
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
+  const [photoMeta, setPhotoMeta] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const quiz = useMemo(() => getRecallQuiz(subject), [subject]);
-  const coopPartner = liveSquadmates[0];
+  const localQuiz = useMemo(() => getRecallQuiz(subject), [subject]);
+  const quiz: RemoteRecallQuiz = remoteQuiz ?? { ...localQuiz, source: 'local' };
+  const preferredPartner = preferredPartnerId
+    ? liveSquadmates.find((m) => m.id === preferredPartnerId)
+    : undefined;
+  const coopPartner = preferredPartner ?? liveSquadmates[0];
 
   useEffect(() => {
     if (step !== 'timer' || !running) return;
@@ -71,6 +124,11 @@ export function FocusStudio({
     return () => window.clearInterval(id);
   }, [step, running]);
 
+  useEffect(() => {
+    setRemoteQuiz(null);
+    setSelectedQuizIdx(null);
+  }, [subject]);
+
   const elapsedMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
   const needsHeartbeat = step === 'timer' && elapsedSeconds - heartbeatConfirmedAt >= 1500;
 
@@ -84,14 +142,68 @@ export function FocusStudio({
   });
 
   const remainingCap = Math.max(0, squad.dailyCapMinutes - currentUser.todayRawMinutes);
-  const recapCheck = verifyRecapLocally(recapText);
+  const localRecapCheck = verifyRecapLocally(recapText);
+  const activeRecapCheck: RemoteVerificationResult =
+    recapRemote && recapRemote.text === recapText.trim()
+      ? recapRemote.result
+      : { ...localRecapCheck, source: 'local' };
   const quizPassed = selectedQuizIdx === quiz.correctIndex;
 
   const canVerify =
     proofType === 'honor_only' ||
     (proofType === 'photo' && Boolean(photoDataUrl)) ||
-    (proofType === 'ai_recap' && recapCheck.verified) ||
+    (proofType === 'ai_recap' && activeRecapCheck.verified) ||
     (proofType === 'ai_quiz' && quizPassed);
+
+  const handleShrinkTask = async () => {
+    setShrinkingTask(true);
+    try {
+      const result = await shrinkTaskRemote({
+        goal: goalText,
+        subject,
+      });
+      setTinyStep(result.firstStep);
+      setTinyStepSource(result.source);
+    } finally {
+      setShrinkingTask(false);
+    }
+  };
+
+  const handleLoadRemoteQuiz = async () => {
+    const reqId = ++quizRequestRef.current;
+    setLoadingQuiz(true);
+    setSelectedQuizIdx(null);
+    try {
+      const result = await generateQuizRemote({
+        subject,
+        goal: goalText.trim() || undefined,
+      });
+      if (reqId === quizRequestRef.current) {
+        setRemoteQuiz(result);
+      }
+    } finally {
+      if (reqId === quizRequestRef.current) {
+        setLoadingQuiz(false);
+      }
+    }
+  };
+
+  const handleVerifyRecap = async (): Promise<RemoteVerificationResult> => {
+    const trimmed = recapText.trim();
+    setVerifyingRecap(true);
+    try {
+      const result = await verifyRecapRemote({
+        recap: trimmed,
+        subject,
+        goal: goalText.trim() || undefined,
+        proofType: 'ai_recap',
+      });
+      setRecapRemote({ text: trimmed, result });
+      return result;
+    } finally {
+      setVerifyingRecap(false);
+    }
+  };
 
   const handleStart = () => {
     if (!isDemoMode) {
@@ -129,20 +241,53 @@ export function FocusStudio({
     setElapsedSeconds(accumulatedRef.current + segmentSecs);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPhotoDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+
+    setPhotoError(null);
+    setCompressingPhoto(true);
+    try {
+      const result = await compressProofImage(file);
+      const savedKB = Math.max(0, Math.round((result.originalKB - result.compressedKB) * 10) / 10);
+      setPhotoDataUrl(result.dataUrl);
+      setPhotoMeta(
+        savedKB > 0
+          ? `${result.compressedKB} KB · saved ${savedKB} KB`
+          : `${result.compressedKB} KB`
+      );
+      onToast?.(
+        savedKB > 0
+          ? `Photo compressed — saved ${savedKB} KB (${result.compressedKB} KB total).`
+          : `Proof photo ready (${result.compressedKB} KB).`
+      );
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'Please select a valid image file.'
+      );
+      e.target.value = '';
+    } finally {
+      setCompressingPhoto(false);
+    }
   };
 
-  const handlePublish = () => {
-    const effectiveProof: ProofType = canVerify ? proofType : 'honor_only';
+  const handlePublish = async () => {
+    let resolvedRecapCheck = activeRecapCheck;
+    if (
+      proofType === 'ai_recap' &&
+      recapText.trim().length > 0 &&
+      (!recapRemote || recapRemote.text !== recapText.trim())
+    ) {
+      resolvedRecapCheck = await handleVerifyRecap();
+    }
+
+    const effectiveCanVerify =
+      proofType === 'honor_only' ||
+      (proofType === 'photo' && Boolean(photoDataUrl)) ||
+      (proofType === 'ai_recap' && resolvedRecapCheck.verified) ||
+      (proofType === 'ai_quiz' && quizPassed);
+
+    const effectiveProof: ProofType = effectiveCanVerify ? proofType : 'honor_only';
     const finalAward = calculateSessionAward({
       durationMinutes: elapsedMinutes,
       todayRawMinutesSoFar: currentUser.todayRawMinutes,
@@ -162,11 +307,11 @@ export function FocusStudio({
 
     const aiFeedback =
       effectiveProof === 'photo'
-        ? 'Photo proof attached — Verified (1.0×).'
+        ? `Photo proof attached${photoMeta ? ` (${photoMeta})` : ''} — Verified (1.0×).`
         : effectiveProof === 'ai_quiz'
-        ? 'Passed 1-Q recall quiz — Verified (1.0×).'
+        ? `Passed 1-Q recall quiz (${quiz.source === 'gemini' ? 'Gemini AI' : 'Local Check'}) — Verified (1.0×).`
         : effectiveProof === 'ai_recap'
-        ? recapCheck.feedback
+        ? `${resolvedRecapCheck.feedback} (${resolvedRecapCheck.source === 'gemini' ? 'Gemini AI' : 'Local Check'})`
         : 'Honor Only fallback (0.5×) — momentum still counts!';
 
     const newReceipt: Receipt = {
@@ -216,12 +361,18 @@ export function FocusStudio({
     };
 
     onPublishReceipt(newReceipt, finalAward.rawMinutes, finalAward.ignitionBonusPts > 0);
+    onClearPreferredPartner?.();
     // Reset composer
     setGoalText('');
     setTinyStep(null);
+    setTinyStepSource(null);
     setRecapText('');
+    setRecapRemote(null);
     setPhotoDataUrl(undefined);
+    setPhotoMeta(null);
+    setPhotoError(null);
     setSelectedQuizIdx(null);
+    setRemoteQuiz(null);
     accumulatedRef.current = 0;
     segmentStartRef.current = null;
     setupOpenedAtRef.current = Date.now();
@@ -316,11 +467,16 @@ export function FocusStudio({
               </label>
               <button
                 type="button"
-                onClick={() => setTinyStep(shrinkTaskToFirstStep(goalText))}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#0095f6] hover:underline"
+                disabled={shrinkingTask}
+                onClick={handleShrinkTask}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#0095f6] hover:underline disabled:opacity-60"
               >
-                <Wand2 className="h-3.5 w-3.5" />
-                Shrink to 2 min
+                {shrinkingTask ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" />
+                )}
+                {shrinkingTask ? 'Shrinking...' : 'Shrink to 2 min'}
               </button>
             </div>
             <input
@@ -334,10 +490,13 @@ export function FocusStudio({
             {tinyStep && (
               <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs">
                 <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
-                <div>
-                  <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                    Ignore the rest — just do this first:
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                      Ignore the rest — just do this first:
+                    </span>
+                    {tinyStepSource && <SourceBadge source={tinyStepSource} />}
+                  </div>
                   <p className="text-primary mt-0.5">{tinyStep}</p>
                 </div>
               </div>
@@ -346,9 +505,31 @@ export function FocusStudio({
 
           {/* Co-Op awareness */}
           {coopPartner && (
-            <p className="text-secondary text-xs">
-              🤝 <span className="text-primary font-semibold">{coopPartner.username}</span> is live right now — starting now unlocks the <span className="font-bold text-violet-500">+10% Co-Op bonus</span>!
-            </p>
+            preferredPartner ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-violet-500/25 bg-violet-500/10 px-3 py-2 text-xs">
+                <span className="text-primary font-medium">
+                  🤝 Co-Op tagged with{' '}
+                  <span className="font-bold text-violet-700 dark:text-violet-300">
+                    @{preferredPartner.username}
+                  </span>{' '}
+                  — <span className="font-bold">+10% bonus</span> locked in!
+                </span>
+                {onClearPreferredPartner && (
+                  <button
+                    type="button"
+                    onClick={onClearPreferredPartner}
+                    aria-label="Clear co-op partner"
+                    className="text-muted hover:text-primary rounded-full p-0.5 transition"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="text-secondary text-xs">
+                🤝 <span className="text-primary font-semibold">{coopPartner.username}</span> is live right now — starting now unlocks the <span className="font-bold text-violet-500">+10% Co-Op bonus</span>!
+              </p>
+            )
           )}
 
           {remainingCap === 0 && (
@@ -498,7 +679,12 @@ export function FocusStudio({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setProofType(opt.id)}
+                onClick={() => {
+                  setProofType(opt.id);
+                  if (opt.id === 'ai_quiz' && !remoteQuiz && !loadingQuiz) {
+                    void handleLoadRemoteQuiz();
+                  }
+                }}
                 className={`rounded-xl border p-2.5 text-left transition ${
                   proofType === opt.id
                     ? 'border-[#0095f6] bg-[#0095f6]/10'
@@ -520,16 +706,35 @@ export function FocusStudio({
                 placeholder="In 1–2 sentences, explain one thing you solved or learned (e.g., why SN2 reactions invert stereochemistry)..."
                 className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border p-3 text-sm outline-none focus:border-[#0095f6]"
               />
-              <p
-                className={`text-xs font-medium ${
-                  recapCheck.verified
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-secondary'
-                }`}
-              >
-                {recapCheck.verified ? '✓ ' : 'Tip: '}
-                {recapCheck.feedback}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p
+                  className={`min-w-0 flex-1 text-xs font-medium ${
+                    activeRecapCheck.verified
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-secondary'
+                  }`}
+                >
+                  {activeRecapCheck.verified ? '✓ ' : 'Tip: '}
+                  {activeRecapCheck.feedback}
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <SourceBadge source={activeRecapCheck.source} />
+                  <button
+                    type="button"
+                    disabled={verifyingRecap || !recapText.trim()}
+                    onClick={() => void handleVerifyRecap()}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#0095f6]/12 px-2.5 py-1 text-[10px] font-bold text-[#0095f6] transition hover:bg-[#0095f6]/20 disabled:opacity-45"
+                  >
+                    {verifyingRecap ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" /> Checking...
+                      </>
+                    ) : (
+                      'Verify w/ AI'
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -549,37 +754,73 @@ export function FocusStudio({
                     alt="Uploaded proof"
                     className="aspect-[4/3] w-full object-cover"
                   />
+                  {photoMeta && (
+                    <span className="absolute bottom-3 left-3 rounded-lg bg-black/70 px-2.5 py-1 text-[10px] font-bold text-emerald-300 backdrop-blur-sm">
+                      Compressed · {photoMeta}
+                    </span>
+                  )}
                   <button
                     type="button"
+                    disabled={compressingPhoto}
                     onClick={() => fileInputRef.current?.click()}
-                    className="absolute bottom-3 right-3 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-sm"
+                    className="absolute bottom-3 right-3 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-sm disabled:opacity-60"
                   >
-                    Replace Photo
+                    {compressingPhoto ? 'Compressing...' : 'Replace Photo'}
                   </button>
                 </div>
               ) : (
                 <button
                   type="button"
+                  disabled={compressingPhoto}
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-hairline hover:border-[#0095f6] flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed py-10 text-center transition"
+                  className="border-hairline hover:border-[#0095f6] flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed py-10 text-center transition disabled:opacity-60"
                 >
                   <div className="bg-elevated flex h-11 w-11 items-center justify-center rounded-full">
-                    <Camera className="h-5 w-5 text-[#0095f6]" />
+                    {compressingPhoto ? (
+                      <Loader2 className="h-5 w-5 animate-spin text-[#0095f6]" />
+                    ) : (
+                      <Camera className="h-5 w-5 text-[#0095f6]" />
+                    )}
                   </div>
                   <div>
-                    <p className="text-primary text-sm font-bold">Upload note or desk snapshot</p>
-                    <p className="text-secondary text-xs">Visible only to your 12-person squad</p>
+                    <p className="text-primary text-sm font-bold">
+                      {compressingPhoto
+                        ? 'Compressing proof image...'
+                        : 'Upload note or desk snapshot'}
+                    </p>
+                    <p className="text-secondary text-xs">
+                      Auto-compressed · visible only to your 12-person squad
+                    </p>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0095f6]/10 px-3 py-1 text-xs font-bold text-[#0095f6]">
-                    <Upload className="h-3.5 w-3.5" /> Choose Image
-                  </span>
+                  {!compressingPhoto && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#0095f6]/10 px-3 py-1 text-xs font-bold text-[#0095f6]">
+                      <Upload className="h-3.5 w-3.5" /> Choose Image
+                    </span>
+                  )}
                 </button>
+              )}
+              {photoError && (
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  {photoError}
+                </p>
               )}
             </div>
           )}
 
           {proofType === 'ai_quiz' && (
             <div className="bg-elevated space-y-2.5 rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <SourceBadge source={quiz.source} />
+                <button
+                  type="button"
+                  disabled={loadingQuiz}
+                  onClick={() => void handleLoadRemoteQuiz()}
+                  className="text-secondary hover:text-primary inline-flex items-center gap-1 text-[11px] font-bold transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingQuiz ? 'animate-spin' : ''}`} />
+                  {loadingQuiz ? 'Generating...' : 'New Q'}
+                </button>
+              </div>
               <p className="text-primary text-sm font-bold">{quiz.question}</p>
               <div className="space-y-1.5">
                 {quiz.options.map((opt, idx) => {
@@ -647,10 +888,15 @@ export function FocusStudio({
             </button>
             <button
               type="button"
-              onClick={handlePublish}
-              className="flex-1 rounded-xl bg-[#0095f6] py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#1877f2]"
+              disabled={verifyingRecap || compressingPhoto}
+              onClick={() => void handlePublish()}
+              className="flex-1 rounded-xl bg-[#0095f6] py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#1877f2] disabled:opacity-60"
             >
-              {canVerify ? 'Share Receipt to Squad' : 'Share as Honor (0.5×)'}
+              {verifyingRecap
+                ? 'Verifying Recap...'
+                : canVerify
+                ? 'Share Receipt to Squad'
+                : 'Share as Honor (0.5×)'}
             </button>
           </div>
         </div>

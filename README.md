@@ -27,9 +27,18 @@ A **2–12 person friend-squad feed & leaderboard** paired with a **co-op weekly
 
 ## Tech Stack
 
-- **Frontend:** Vite + React 19 + TypeScript + Tailwind CSS v4 + Lucide Icons
-- **Hosting & Serverless:** Vercel (`vercel.json` SPA rewrites + `/api/verify.ts` verification endpoint scaffold)
-- **Persistence (MVP):** Client-side `localStorage` with seeded 8-member demo squad (ready to wire to Supabase Auth/Postgres/Realtime/Storage)
+- **Frontend:** Vite + React 19 + TypeScript + Tailwind CSS v4 + Lucide Icons + PWA (`public/manifest.webmanifest`)
+- **Hosting & AI Verification:** Vercel (`vercel.json` SPA rewrites + `/api/verify.ts` powered by Gemini 2.0 Flash with automatic local fallback)
+- **Persistence:** Zero-config `localStorage` Demo & Live modes out of the box (with client-side proof image compression + quota warnings), ready to connect to Supabase Auth/Postgres/Realtime/Storage
+
+## Key Features Wired
+
+- **Weekly Wrapped:** Instagram-Story-style squad recap modal from the Leaderboard header with copyable summary.
+- **Edit Profile & Squad Settings:** Update display name, major, bio, avatar gradient, squad name, and daily billable cap (6h–8h).
+- **Closed `Cap?` Loop:** Authors can resolve playful `Cap?` flags with a note or compressed proof photo to restore `1.0×` verified status.
+- **One-Tap Co-Op (`Join Block`):** Jump straight into a live squadmate's focus block from Stories or the Right Rail for the `+10%` Co-Op bonus.
+- **Gemini AI + Local Fallback:** Task shrinking, 1-question recall quiz generation, and Teach-Back recap verification with live `Gemini AI` / `Local Check` badges.
+- **Shareable Invite Links:** Copy `/?join=CODE` invite URLs that launch straight into Live Mode onboarding with the code pre-filled.
 
 ## Getting Started
 
@@ -38,15 +47,18 @@ npm install
 npm run dev
 ```
 
-Build and typecheck for production:
+Run tests, typecheck, and build for production:
 
 ```bash
+node --test tests/scoring.test.ts
+npm run typecheck
 npm run build
 ```
 
-Deploy directly to Vercel by importing the repo (`vercel.json` is preconfigured for Vite + `/api/*`).
+Deploy directly to Vercel by importing the repo (`vercel.json` is preconfigured for Vite + `/api/*`). Set `GEMINI_API_KEY` (server-side) for live AI verification and follow [SUPABASE_SETUP.md](./SUPABASE_SETUP.md) to enable cloud sync across devices.
 
 ## Docs
 
 - [IDEAS.md](./IDEAS.md) — Brainstormed anti-procrastination concepts, comparison matrix, and pitch notes.
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System diagram, database schema, session/verification flow, scoring formula, API routes, and MVP build plan.
+- [SUPABASE_SETUP.md](./SUPABASE_SETUP.md) — 5-minute checklist for connecting Supabase Postgres, Auth, Storage, and Realtime.
