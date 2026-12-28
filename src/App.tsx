@@ -44,8 +44,28 @@ import { LiveOnboarding } from './components/LiveOnboarding';
 import { WrappedModal } from './components/WrappedModal';
 import { EditProfileModal, type EditProfileUpdates } from './components/EditProfileModal';
 import { CapResolveModal } from './components/CapResolveModal';
+import { isSupabaseConfigured } from './lib/supabase';
+import {
+  addCommentRemote,
+  fetchSquadStateRemote,
+  publishReceiptRemote,
+  signOutRemote,
+  subscribeToSquad,
+  toggleReactionRemote,
+  updateProfileRemote,
+  uploadProofPhotoRemote,
+} from './lib/sync';
 
 const THEME_KEY = 'vouch_theme';
+const CLOUD_SQUAD_KEY = 'vouch_cloud_squad_id_v1';
+
+function loadCloudSquadId(): string | null {
+  try {
+    return window.localStorage.getItem(CLOUD_SQUAD_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function readJoinCodeFromUrl(): string | null {
   try {
@@ -106,6 +126,7 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>(() => loadInitialMode(Boolean(readJoinCodeFromUrl())));
   const [demoState, setDemoState] = useState<AppState>(() => loadDemoState());
   const [liveState, setLiveState] = useState<AppState | null>(() => loadLiveState());
+  const [cloudSquadId, setCloudSquadId] = useState<string | null>(() => loadCloudSquadId());
 
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [storyMemberId, setStoryMemberId] = useState<string | null>(null);
@@ -172,6 +193,34 @@ export default function App() {
     if (liveState) persistStateSafely(LIVE_STORAGE_KEY, liveState);
   }, [liveState]);
 
+  // Keep Live Mode synced in real time when connected to Supabase
+  useEffect(() => {
+    if (mode !== 'live' || !cloudSquadId || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    let timer: number | undefined;
+
+    const refresh = async () => {
+      const res = await fetchSquadStateRemote(cloudSquadId);
+      if (!cancelled && res.data) {
+        setLiveState(res.data);
+      }
+    };
+
+    void refresh();
+    const unsubscribe = subscribeToSquad(cloudSquadId, () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void refresh();
+      }, 350);
+    });
+
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [mode, cloudSquadId]);
+
   const switchMode = (nextMode: AppMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
@@ -197,9 +246,24 @@ export default function App() {
     return (
       <LiveOnboarding
         initialJoinCode={inviteJoinCode}
-        onComplete={(initial) => {
+        onComplete={(initial, isCloudSynced) => {
           setLiveState(initial);
           persistStateSafely(LIVE_STORAGE_KEY, initial);
+          if (isCloudSynced) {
+            setCloudSquadId(initial.squad.id);
+            try {
+              window.localStorage.setItem(CLOUD_SQUAD_KEY, initial.squad.id);
+            } catch {
+              // Ignore storage errors
+            }
+          } else {
+            setCloudSquadId(null);
+            try {
+              window.localStorage.removeItem(CLOUD_SQUAD_KEY);
+            } catch {
+              // Ignore storage errors
+            }
+          }
           if (inviteJoinCode) {
             setInviteJoinCode(null);
             try {
@@ -213,7 +277,11 @@ export default function App() {
           setActiveTab('home');
           setShowConfetti(true);
           window.setTimeout(() => setShowConfetti(false), 1100);
-          showToast(`Welcome, ${initial.members[0].displayName}! Share ${initial.squad.inviteCode} to invite friends.`);
+          showToast(
+            isCloudSynced
+              ? `Synced to cloud! Share ${initial.squad.inviteCode} to invite friends.`
+              : `Welcome, ${initial.members[0].displayName}! Share ${initial.squad.inviteCode} to invite friends.`
+          );
         }}
         onSwitchToDemo={() => switchMode('demo')}
       />
@@ -245,6 +313,8 @@ export default function App() {
     }));
   };
 
+  const isCloudLive = mode === 'live' && Boolean(cloudSquadId) && isSupabaseConfigured();
+
   const handleToggleVouch = (receiptId: string) => {
     updateState((prev) => ({
       ...prev,
@@ -259,16 +329,22 @@ export default function App() {
         };
       }),
     }));
+    if (isCloudLive) {
+      void toggleReactionRemote(receiptId, 'vouch').then((res) => {
+        if (res.error) showToast(`Sync issue: ${res.error}`);
+      });
+    }
   };
 
   const handleToggleCap = (receiptId: string) => {
-    let added = false;
+    const target = state.receipts.find((r) => r.id === receiptId);
+    if (!target) return;
+    const added = !target.capIds.includes(currentUser.id);
     updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
         if (r.id !== receiptId) return r;
         const already = r.capIds.includes(currentUser.id);
-        added = !already;
         return {
           ...r,
           capIds: already
@@ -278,6 +354,11 @@ export default function App() {
       }),
     }));
     showToast(added ? '🧢 Playful Cap? sent — asking for extra proof!' : 'Removed Cap? flag');
+    if (isCloudLive) {
+      void toggleReactionRemote(receiptId, 'cap').then((res) => {
+        if (res.error) showToast(`Sync issue: ${res.error}`);
+      });
+    }
   };
 
   const handleToggleBookmark = (receiptId: string) => {
@@ -321,6 +402,11 @@ export default function App() {
         ...prev.activities,
       ],
     }));
+    if (isCloudLive) {
+      void addCommentRemote(receiptId, text).then((res) => {
+        if (res.error) showToast(`Comment sync failed: ${res.error}`);
+      });
+    }
   };
 
   const handlePublishReceipt = (
@@ -370,6 +456,48 @@ export default function App() {
     setShowConfetti(true);
     window.setTimeout(() => setShowConfetti(false), 1100);
     showToast(`Vouch receipt posted! +${receipt.awardedPts} pts for your squad.`);
+
+    if (isCloudLive && cloudSquadId) {
+      void (async () => {
+        let photoPath: string | undefined;
+        if (receipt.visual.photoDataUrl) {
+          try {
+            const blob = await fetch(receipt.visual.photoDataUrl).then((r) => r.blob());
+            const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob);
+            if (uploadRes.data) photoPath = uploadRes.data.path;
+          } catch {
+            // Continue publishing receipt even if photo upload fails
+          }
+        }
+        const pubRes = await publishReceiptRemote({
+          squadId: cloudSquadId,
+          receipt: {
+            authorId: currentUser.id,
+            subject: receipt.subject,
+            goalText: receipt.goalText,
+            recapText: receipt.recapText,
+            durationMinutes: receipt.durationMinutes,
+            billableMinutes: receipt.billableMinutes,
+            wasCapped: receipt.wasCapped,
+            awardedPts: receipt.awardedPts,
+            proofType: receipt.proofType,
+            verificationMultiplier: receipt.verificationMultiplier,
+            aiFeedback: receipt.aiFeedback,
+            startedFastBonus: receipt.startedFastBonus,
+            coopVerified: receipt.coopVerified,
+            coopPartner: receipt.coopPartner,
+            visual: receipt.visual,
+            photoPath,
+          },
+        });
+        if (pubRes.error) {
+          showToast(`Cloud sync failed: ${pubRes.error}`);
+          return;
+        }
+        const refreshed = await fetchSquadStateRemote(cloudSquadId);
+        if (refreshed.data) setLiveState(refreshed.data);
+      })();
+    }
   };
 
   const handleChangeDailyCap = (minutes: number) => {
@@ -403,6 +531,14 @@ export default function App() {
     }));
     setShowEditProfile(false);
     showToast('Profile & squad settings updated!');
+    if (isCloudLive) {
+      void updateProfileRemote({
+        displayName: updates.displayName,
+        major: updates.major,
+        bio: updates.bio,
+        avatarGradient: updates.avatarGradient,
+      });
+    }
   };
 
   const handleResolveCap = (receiptId: string, note: string, photoDataUrl?: string) => {
@@ -471,6 +607,13 @@ export default function App() {
 
   const handleResetCurrentMode = () => {
     if (mode === 'live') {
+      if (isCloudLive) void signOutRemote();
+      setCloudSquadId(null);
+      try {
+        window.localStorage.removeItem(CLOUD_SQUAD_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       clearLiveState();
       setLiveState(null);
       setActiveTab('home');

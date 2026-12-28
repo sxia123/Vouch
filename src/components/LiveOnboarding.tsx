@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ArrowRight, Check, Cloud, HardDrive, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Cloud,
+  HardDrive,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import type { Member, SquadConfig } from '../types';
 import {
   AVATAR_GRADIENTS,
@@ -8,10 +17,18 @@ import {
   getInitials,
 } from '../lib/storage';
 import { getSupabaseStatus } from '../lib/supabase';
+import {
+  createSquadRemote,
+  fetchSquadStateRemote,
+  getCurrentUserId,
+  joinSquadByCodeRemote,
+  signInAnonymously,
+  updateProfileRemote,
+} from '../lib/sync';
 import { VouchLogoMark } from './VouchLogo';
 
 interface LiveOnboardingProps {
-  onComplete: (initialState: AppState) => void;
+  onComplete: (initialState: AppState, isCloudSynced?: boolean) => void;
   onSwitchToDemo: () => void;
   initialJoinCode?: string | null;
 }
@@ -40,6 +57,8 @@ export function LiveOnboarding({
   const [dailyCapMinutes, setDailyCapMinutes] = useState(360);
   const [joinCode, setJoinCode] = useState(normalizedInvite);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [allowLocalFallback, setAllowLocalFallback] = useState(false);
 
   const sanitizedUsername = username
     .trim()
@@ -60,18 +79,7 @@ export function LiveOnboarding({
     setStep('squad');
   };
 
-  const handleFinish = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (squadAction === 'create' && !squadName.trim()) {
-      setError('Give your squad a name.');
-      return;
-    }
-    if (squadAction === 'join' && joinCode.trim().length < 4) {
-      setError('Enter a valid invite code (e.g., VOUCH-4K9M).');
-      return;
-    }
-
+  const completeLocally = () => {
     const userId = `u-${Date.now()}`;
     const me: Member = {
       id: userId,
@@ -112,25 +120,103 @@ export function LiveOnboarding({
       weeklyCoopTargetPts: 1500,
     };
 
-    onComplete({
-      squad,
-      members: [me],
-      receipts: [],
-      activities: [
-        {
-          id: `a-${Date.now()}`,
-          actorId: userId,
-          type: 'join',
-          text:
-            squadAction === 'create'
-              ? `created ${squad.name} (code ${squad.inviteCode}).`
-              : `joined squad ${squad.inviteCode} locally.`,
-          timeLabel: 'now',
-          bucket: 'Today',
-        },
-      ],
-      viewedStoryIds: [],
-    });
+    onComplete(
+      {
+        squad,
+        members: [me],
+        receipts: [],
+        activities: [
+          {
+            id: `a-${Date.now()}`,
+            actorId: userId,
+            type: 'join',
+            text:
+              squadAction === 'create'
+                ? `created ${squad.name} (code ${squad.inviteCode}).`
+                : `joined squad ${squad.inviteCode} locally.`,
+            timeLabel: 'now',
+            bucket: 'Today',
+          },
+        ],
+        viewedStoryIds: [],
+      },
+      false
+    );
+  };
+
+  const handleFinish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAllowLocalFallback(false);
+
+    if (squadAction === 'create' && !squadName.trim()) {
+      setError('Give your squad a name.');
+      return;
+    }
+    if (squadAction === 'join' && joinCode.trim().length < 4) {
+      setError('Enter a valid invite code (e.g., VOUCH-4K9M).');
+      return;
+    }
+
+    if (!supabaseStatus.configured) {
+      completeLocally();
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    try {
+      let userId = await getCurrentUserId();
+      if (!userId) {
+        const authRes = await signInAnonymously(displayName.trim());
+        if (authRes.error || !authRes.data) {
+          setError(
+            `${authRes.error ?? 'Sign-in failed.'} Make sure Anonymous Sign-Ins are enabled in Supabase Auth.`
+          );
+          setAllowLocalFallback(true);
+          return;
+        }
+        userId = authRes.data.userId;
+      }
+
+      const profRes = await updateProfileRemote({
+        displayName: displayName.trim(),
+        username: sanitizedUsername,
+        major: major.trim() || 'Student',
+        bio: bio.trim() || 'Showing up daily. No-cap receipts only.',
+        avatarGradient,
+      });
+      if (profRes.error) {
+        setError(`Profile sync failed: ${profRes.error}`);
+        setAllowLocalFallback(true);
+        return;
+      }
+
+      const squadRes =
+        squadAction === 'create'
+          ? await createSquadRemote({
+              name: squadName.trim(),
+              dailyCapMinutes,
+              weeklyCoopTargetPts: 2400,
+            })
+          : await joinSquadByCodeRemote(joinCode.trim().toUpperCase());
+
+      if (squadRes.error || !squadRes.data) {
+        setError(squadRes.error ?? 'Could not connect to squad.');
+        setAllowLocalFallback(true);
+        return;
+      }
+
+      const stateRes = await fetchSquadStateRemote(squadRes.data.id, userId);
+      if (stateRes.error || !stateRes.data) {
+        setError(stateRes.error ?? 'Squad created, but failed to load feed.');
+        setAllowLocalFallback(true);
+        return;
+      }
+
+      onComplete(stateRes.data, true);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -369,21 +455,43 @@ export function LiveOnboarding({
               </div>
             )}
 
-            {error && <p className="text-xs font-semibold text-rose-500">{error}</p>}
+            {error && (
+              <div className="space-y-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3">
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{error}</p>
+                {allowLocalFallback && (
+                  <button
+                    type="button"
+                    onClick={completeLocally}
+                    className="text-primary text-xs font-bold underline hover:opacity-80"
+                  >
+                    Continue locally instead
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={() => setStep('profile')}
-                className="bg-elevated text-primary rounded-xl px-4 py-2.5 text-xs font-bold"
+                className="bg-elevated text-primary rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50"
               >
                 Back
               </button>
               <button
                 type="submit"
-                className="ig-btn-gradient flex-1 rounded-xl py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99]"
+                disabled={submitting}
+                className="ig-btn-gradient inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99] disabled:opacity-60"
               >
-                Launch My Squad
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>
+                  {submitting
+                    ? 'Syncing with Supabase...'
+                    : squadAction === 'create'
+                    ? 'Launch My Squad'
+                    : 'Join Squad'}
+                </span>
               </button>
             </div>
           </form>

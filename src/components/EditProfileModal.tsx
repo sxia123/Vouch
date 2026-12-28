@@ -84,7 +84,7 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
         </div>
 
         {/* Form body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto px-5 py-4">
+        <form id="edit-profile-form" onSubmit={handleSubmit} className="overflow-y-auto px-5 py-4">
           {/* Live avatar preview */}
           <div className="bg-elevated border-hairline flex items-center gap-3.5 rounded-2xl border p-3.5">
             <Avatar
@@ -245,25 +245,26 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
               </div>
             </div>
           </div>
-
-          {/* Footer actions */}
-          <div className="mt-6 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="border-hairline text-secondary hover:bg-elevated hover:text-primary rounded-xl border px-4 py-2.5 text-sm font-semibold transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!canSave}
-              className="ig-btn-gradient rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:opacity-95 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Save changes
-            </button>
-          </div>
         </form>
+
+        {/* Sticky footer actions */}
+        <div className="border-hairline bg-surface flex shrink-0 items-center justify-end gap-2.5 border-t px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="border-hairline text-secondary hover:bg-elevated hover:text-primary rounded-xl border px-4 py-2 text-sm font-semibold transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="edit-profile-form"
+            disabled={!canSave}
+            className="ig-btn-gradient rounded-xl px-5 py-2 text-sm font-bold text-white shadow-sm transition hover:opacity-95 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Save changes
+          </button>
+        </div>
       </div>
     </div>
   );
