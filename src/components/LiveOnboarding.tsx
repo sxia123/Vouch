@@ -33,6 +33,12 @@ interface LiveOnboardingProps {
   initialJoinCode?: string | null;
 }
 
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50';
+
+const INPUT_CLASS =
+  'bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2 text-sm transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50';
+
 export function LiveOnboarding({
   onComplete,
   onSwitchToDemo,
@@ -221,54 +227,50 @@ export function LiveOnboarding({
 
   return (
     <div className="bg-canvas flex min-h-screen flex-col items-center justify-center p-4">
-      <div className="bg-surface border-hairline w-full max-w-[440px] rounded-2xl border p-6 shadow-sm sm:p-8 animate-fade-up">
+      <div className="bg-surface border-hairline animate-fade-up w-full max-w-[440px] rounded-2xl border p-6 sm:p-8">
         {/* Header */}
         <div className="flex flex-col items-center text-center">
-          <VouchLogoMark size={52} />
-          <h1 className="font-display text-primary mt-3 text-2xl font-extrabold tracking-tight">
+          <VouchLogoMark size={48} />
+          <h1 className="font-display text-primary mt-4 text-2xl font-bold tracking-[-0.035em]">
             Welcome to Vouch
           </h1>
-          <p className="text-secondary mt-1 text-xs">
+          <p className="text-secondary mt-2 text-xs leading-[1.55]">
             Live Mode · real timers, zero fake data,{' '}
             {supabaseStatus.configured ? 'ready for cloud sync.' : 'saved locally in your browser.'}
           </p>
           <div
-            className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-              supabaseStatus.configured
-                ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-hairline bg-elevated text-secondary'
-            }`}
+            className="bg-elevated border-hairline text-secondary mt-4 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium"
             title={supabaseStatus.message}
           >
             {supabaseStatus.configured ? (
               <>
                 <Cloud className="h-3 w-3 text-emerald-500" />
-                <span>Cloud Sync Ready</span>
+                <span className="text-primary">Cloud Sync Ready</span>
               </>
             ) : (
               <>
-                <HardDrive className="h-3 w-3 text-muted" />
+                <HardDrive className="text-muted h-3 w-3" />
                 <span>Local Storage · see SUPABASE_SETUP.md</span>
               </>
             )}
           </div>
           {normalizedInvite && (
-            <div className="mt-3 w-full rounded-xl border border-[#0095f6]/25 bg-[#0095f6]/10 px-3 py-2 text-xs font-semibold text-[#0095f6]">
-              Invited to squad <span className="font-mono font-extrabold">{normalizedInvite}</span> — finish setup to join!
+            <div className="bg-elevated border-hairline text-primary mt-4 w-full rounded-xl border px-4 py-2 text-xs leading-[1.55]">
+              Invited to squad <span className="font-mono font-semibold">{normalizedInvite}</span> — finish setup to join.
             </div>
           )}
         </div>
 
         {/* Step dots */}
-        <div className="mt-5 flex items-center justify-center gap-2">
+        <div className="mt-6 flex items-center justify-center gap-2">
           <span
-            className={`h-1.5 rounded-full transition-all ${
-              step === 'profile' ? 'ig-btn-gradient w-8' : 'bg-elevated w-4'
+            className={`h-1.5 rounded-full transition-all duration-200 ease-out ${
+              step === 'profile' ? 'bg-zinc-900 w-8 dark:bg-zinc-100' : 'bg-elevated w-4'
             }`}
           />
           <span
-            className={`h-1.5 rounded-full transition-all ${
-              step === 'squad' ? 'ig-btn-gradient w-8' : 'bg-elevated w-4'
+            className={`h-1.5 rounded-full transition-all duration-200 ease-out ${
+              step === 'squad' ? 'bg-zinc-900 w-8 dark:bg-zinc-100' : 'bg-elevated w-4'
             }`}
           />
         </div>
@@ -276,10 +278,10 @@ export function LiveOnboarding({
         {step === 'profile' ? (
           <form onSubmit={handleProfileNext} className="mt-6 space-y-4">
             {/* Avatar preview + swatch picker */}
-            <div className="flex flex-col items-center gap-3">
+            <div className="flex flex-col items-center gap-4 pb-2">
               <div className="story-ring-ig rounded-full p-[3px]">
                 <div
-                  className="flex h-16 w-16 items-center justify-center rounded-full text-xl font-extrabold text-white ring-2 ring-white dark:ring-[#121212]"
+                  className="flex h-16 w-16 items-center justify-center rounded-full text-xl font-bold text-white ring-2 ring-white dark:ring-[#111113]"
                   style={{ background: avatarGradient }}
                 >
                   {getInitials(displayName)}
@@ -292,87 +294,93 @@ export function LiveOnboarding({
                     type="button"
                     onClick={() => setAvatarGradient(grad)}
                     aria-label="Choose avatar color"
-                    className={`flex h-6 w-6 items-center justify-center rounded-full transition hover:scale-110 ${
-                      avatarGradient === grad ? 'ring-2 ring-[#0095f6] ring-offset-2 ring-offset-[var(--bg-surface)]' : ''
+                    className={`flex h-6 w-6 items-center justify-center rounded-full transition duration-150 ease-out hover:scale-110 ${FOCUS_RING} ${
+                      avatarGradient === grad
+                        ? 'ring-2 ring-zinc-900 ring-offset-2 ring-offset-[var(--bg-surface)] dark:ring-zinc-100'
+                        : ''
                     }`}
                     style={{ background: grad }}
                   >
-                    {avatarGradient === grad && <Check className="h-3 w-3 text-white stroke-[3]" />}
+                    {avatarGradient === grad && <Check className="h-3 w-3 stroke-[3] text-white" />}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="text-secondary mb-1 block text-[11px] font-bold">Name</label>
+                <label className="text-secondary mb-1.5 block text-xs font-medium">Name</label>
                 <input
                   type="text"
+                  maxLength={60}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Alex Rivera"
-                  className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-[#0095f6]"
+                  className={INPUT_CLASS}
                 />
               </div>
               <div>
-                <label className="text-secondary mb-1 block text-[11px] font-bold">@username</label>
+                <label className="text-secondary mb-1.5 block text-xs font-medium">@username</label>
                 <input
                   type="text"
+                  maxLength={40}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="alex.studies"
-                  className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-[#0095f6]"
+                  className={INPUT_CLASS}
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-secondary mb-1 block text-[11px] font-bold">
+              <label className="text-secondary mb-1.5 block text-xs font-medium">
                 Major / Goal <span className="text-muted font-normal">(optional)</span>
               </label>
               <input
                 type="text"
+                maxLength={80}
                 value={major}
                 onChange={(e) => setMajor(e.target.value)}
                 placeholder="e.g., Biology · MCAT Prep"
-                className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-[#0095f6]"
+                className={INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className="text-secondary mb-1 block text-[11px] font-bold">
+              <label className="text-secondary mb-1.5 block text-xs font-medium">
                 Bio <span className="text-muted font-normal">(optional)</span>
               </label>
               <input
                 type="text"
+                maxLength={240}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder="Short motto for your squad profile"
-                className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-[#0095f6]"
+                className={INPUT_CLASS}
               />
             </div>
 
-            {error && <p className="text-xs font-semibold text-rose-500">{error}</p>}
+            {error && <p className="text-xs font-medium text-rose-500">{error}</p>}
 
             <button
               type="submit"
-              className="ig-btn-gradient inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99]"
+              className={`ig-btn-gradient inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white transition duration-150 ease-out hover:opacity-90 active:scale-[0.99] ${FOCUS_RING}`}
             >
               Continue to Squad <ArrowRight className="h-4 w-4" />
             </button>
           </form>
         ) : (
           <form onSubmit={handleFinish} className="mt-6 space-y-4">
-            <div className="bg-elevated grid grid-cols-2 gap-1 rounded-xl p-1">
+            <div className="bg-elevated border-hairline grid grid-cols-2 gap-1 rounded-xl border p-1">
               <button
                 type="button"
                 onClick={() => {
                   setSquadAction('create');
                   setError(null);
                 }}
-                className={`rounded-lg py-2 text-xs font-bold transition ${
+                className={`rounded-lg py-2 text-xs font-semibold transition duration-150 ease-out ${FOCUS_RING} ${
                   squadAction === 'create'
-                    ? 'bg-surface text-primary shadow-sm'
+                    ? 'bg-surface border-hairline text-primary border'
                     : 'text-secondary hover:text-primary'
                 }`}
               >
@@ -384,9 +392,9 @@ export function LiveOnboarding({
                   setSquadAction('join');
                   setError(null);
                 }}
-                className={`rounded-lg py-2 text-xs font-bold transition ${
+                className={`rounded-lg py-2 text-xs font-semibold transition duration-150 ease-out ${FOCUS_RING} ${
                   squadAction === 'join'
-                    ? 'bg-surface text-primary shadow-sm'
+                    ? 'bg-surface border-hairline text-primary border'
                     : 'text-secondary hover:text-primary'
                 }`}
               >
@@ -397,20 +405,21 @@ export function LiveOnboarding({
             {squadAction === 'create' ? (
               <>
                 <div>
-                  <label className="text-secondary mb-1 block text-[11px] font-bold">
+                  <label className="text-secondary mb-1.5 block text-xs font-medium">
                     Squad Name (up to 12 friends)
                   </label>
                   <input
                     type="text"
+                    maxLength={60}
                     value={squadName}
                     onChange={(e) => setSquadName(e.target.value)}
                     placeholder="e.g., Midterm Survivors"
-                    className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-[#0095f6]"
+                    className={`${INPUT_CLASS} py-2.5`}
                   />
                 </div>
 
                 <div>
-                  <label className="text-secondary mb-1.5 flex items-center gap-1.5 text-[11px] font-bold">
+                  <label className="text-secondary mb-2 flex items-center gap-1.5 text-xs font-medium">
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                     Healthy Daily Cap
                   </label>
@@ -420,10 +429,10 @@ export function LiveOnboarding({
                         key={mins}
                         type="button"
                         onClick={() => setDailyCapMinutes(mins)}
-                        className={`rounded-xl border py-2 text-xs font-bold transition ${
+                        className={`rounded-xl border py-2 text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
                           dailyCapMinutes === mins
-                            ? 'border-[#0095f6] bg-[#0095f6]/10 text-[#0095f6]'
-                            : 'border-hairline bg-elevated text-secondary'
+                            ? 'bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-900'
+                            : 'border-hairline bg-elevated text-secondary hover:text-primary'
                         }`}
                       >
                         {mins / 60} hrs/day
@@ -434,17 +443,18 @@ export function LiveOnboarding({
               </>
             ) : (
               <div>
-                <label className="text-secondary mb-1 block text-[11px] font-bold">
+                <label className="text-secondary mb-1.5 block text-xs font-medium">
                   Invite Code
                 </label>
                 <input
                   type="text"
+                  maxLength={24}
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   placeholder="VOUCH-4K9M"
-                  className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-3 py-2.5 text-sm font-mono uppercase outline-none focus:border-[#0095f6]"
+                  className={`${INPUT_CLASS} py-2.5 font-mono uppercase tabular-nums`}
                 />
-                <p className="text-muted mt-2 flex items-start gap-1.5 text-[11px]">
+                <p className="text-muted mt-2 flex items-start gap-2 text-xs leading-[1.55]">
                   <Users className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
                     {supabaseStatus.configured
@@ -456,13 +466,15 @@ export function LiveOnboarding({
             )}
 
             {error && (
-              <div className="space-y-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3">
-                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{error}</p>
+              <div className="space-y-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-4">
+                <p className="text-xs font-medium leading-[1.55] text-rose-600 dark:text-rose-400">
+                  {error}
+                </p>
                 {allowLocalFallback && (
                   <button
                     type="button"
                     onClick={completeLocally}
-                    className="text-primary text-xs font-bold underline hover:opacity-80"
+                    className={`text-primary rounded text-xs font-semibold underline transition duration-150 ease-out hover:opacity-80 ${FOCUS_RING}`}
                   >
                     Continue locally instead
                   </button>
@@ -470,19 +482,19 @@ export function LiveOnboarding({
               </div>
             )}
 
-            <div className="flex gap-2">
+            <div className="flex gap-2 pt-2">
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => setStep('profile')}
-                className="bg-elevated text-primary rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+                className={`bg-elevated border-hairline text-primary rounded-xl border px-4 py-2.5 text-xs font-semibold transition duration-150 ease-out hover:border-zinc-400/50 disabled:opacity-50 ${FOCUS_RING}`}
               >
                 Back
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="ig-btn-gradient inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99] disabled:opacity-60"
+                className={`ig-btn-gradient inline-flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white transition duration-150 ease-out hover:opacity-90 active:scale-[0.99] disabled:opacity-60 ${FOCUS_RING}`}
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>
@@ -501,10 +513,10 @@ export function LiveOnboarding({
           <button
             type="button"
             onClick={onSwitchToDemo}
-            className="text-secondary hover:text-primary inline-flex items-center gap-1.5 text-xs font-semibold transition"
+            className={`text-secondary hover:text-primary inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition duration-150 ease-out ${FOCUS_RING}`}
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#0095f6]" />
-            Want to preview with sample squad? Switch to Demo Mode
+            <Sparkles className="h-3.5 w-3.5 text-muted" />
+            Preview with a sample squad in Demo Mode
           </button>
         </div>
       </div>

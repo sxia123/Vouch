@@ -114,6 +114,17 @@ export interface CreateSquadInput {
   inviteCode?: string;
 }
 
+export interface UpdateSquadInput {
+  name?: string;
+  dailyCapMinutes?: number;
+}
+
+export interface ResolveCapResult {
+  resolved: true;
+  usedRpc: boolean;
+  comment?: Comment;
+}
+
 export interface PublishReceiptInput {
   squadId: string;
   receipt: Omit<Receipt, 'id' | 'timestampMs' | 'createdAtLabel' | 'vouchIds' | 'capIds' | 'comments' | 'bookmarked'> & {
@@ -140,6 +151,37 @@ const NOT_CONFIGURED_ERROR =
 const PROOF_BUCKET = 'proof-photos';
 const SIGNED_URL_TTL_SECONDS = 3600;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const SAFE_PHOTO_PATH_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9._-]+$/i;
+
+/** Validates that a Storage path is strictly `<squad_uuid>/<user_uuid>/<filename>` with no traversal. */
+export function isSafePhotoPath(path: string | null | undefined): path is string {
+  if (typeof path !== 'string') return false;
+  const trimmed = path.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  if (trimmed.includes('..') || trimmed.includes('\\') || trimmed.startsWith('/')) return false;
+  if (/^(https?|data|javascript|blob|file):/i.test(trimmed)) return false;
+  return SAFE_PHOTO_PATH_RE.test(trimmed);
+}
+
+function isSafeRenderedPhotoUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  const trimmed = url.trim();
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 function errorMessage(err: unknown): string {
   if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
@@ -375,6 +417,42 @@ export async function joinSquadByCodeRemote(
   return { data: mapSquadRow(data as SquadRow), error: null };
 }
 
+/** Updates squad name and/or daily cap (360–480 min). Requires squad owner/admin role under RLS. */
+export async function updateSquadRemote(
+  squadId: string,
+  updates: UpdateSquadInput
+): Promise<SyncResult<SquadConfig>> {
+  if (!supabase) return { data: null, error: NOT_CONFIGURED_ERROR };
+  if (!squadId) return { data: null, error: 'Squad ID is required.' };
+
+  const payload: Record<string, unknown> = {};
+  if (updates.name !== undefined) {
+    const cleanName = updates.name.trim().slice(0, 60);
+    if (!cleanName) return { data: null, error: 'Squad name cannot be empty.' };
+    payload.name = cleanName;
+  }
+  if (updates.dailyCapMinutes !== undefined) {
+    payload.daily_cap_minutes = Math.max(360, Math.min(480, Math.round(updates.dailyCapMinutes)));
+  }
+
+  if (Object.keys(payload).length === 0) {
+    return { data: null, error: 'No squad updates provided.' };
+  }
+
+  const { data, error } = await supabase
+    .from('squads')
+    .update(payload)
+    .eq('id', squadId)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { data: null, error: error?.message ?? 'Could not update squad settings.' };
+  }
+
+  return { data: mapSquadRow(data as SquadRow), error: null };
+}
+
 /** Fetches the full squad state mapped directly into AppState for the UI. */
 export async function fetchSquadStateRemote(
   squadId: string,
@@ -385,6 +463,8 @@ export async function fetchSquadStateRemote(
 
   try {
     const currentUserId = await resolveUserId(explicitUserId);
+    const weekStart = getStartOfCurrentWeekUtc();
+    const lookbackStart = new Date(Math.min(weekStart.getTime(), Date.now() - 14 * 86_400_000));
 
     const [squadRes, membersRes, sessionsRes] = await Promise.all([
       supabase.from('squads').select('*').eq('id', squadId).maybeSingle(),
@@ -394,8 +474,9 @@ export async function fetchSquadStateRemote(
         .select('*')
         .eq('squad_id', squadId)
         .eq('status', 'completed')
+        .gte('started_at', lookbackStart.toISOString())
         .order('created_at', { ascending: false })
-        .limit(100),
+        .limit(200),
     ]);
 
     if (squadRes.error) return { data: null, error: squadRes.error.message };
@@ -438,12 +519,12 @@ export async function fetchSquadStateRemote(
     const reactionRows = (reactionsRes.data ?? []) as ReactionRow[];
     const commentRows = (commentsRes.data ?? []) as CommentRow[];
 
-    // Resolve short-lived signed URLs for private proof photos
+    // Resolve short-lived signed URLs only for validated relative proof photo paths
     const photoPaths = Array.from(
       new Set(
         proofRows
           .map((p) => p.photo_path)
-          .filter((p): p is string => typeof p === 'string' && p.length > 0)
+          .filter((p): p is string => isSafePhotoPath(p))
       )
     );
     const signedUrlByPath = new Map<string, string>();
@@ -453,7 +534,7 @@ export async function fetchSquadStateRemote(
         .createSignedUrls(photoPaths, SIGNED_URL_TTL_SECONDS);
       if (signedList) {
         for (const entry of signedList) {
-          if (entry.path && entry.signedUrl) {
+          if (entry.path && isSafePhotoPath(entry.path) && isSafeRenderedPhotoUrl(entry.signedUrl)) {
             signedUrlByPath.set(entry.path, entry.signedUrl);
           }
         }
@@ -485,7 +566,6 @@ export async function fetchSquadStateRemote(
 
     // Roll up weekly member stats matching src/lib/scoring.ts
     const now = new Date();
-    const weekStart = getStartOfCurrentWeekUtc();
     const profileById = new Map<string, ProfileRow>();
     for (const profile of profileRows) profileById.set(profile.id, profile);
 
@@ -594,7 +674,9 @@ export async function fetchSquadStateRemote(
           typeof rawVisual.accentColor === 'string' && rawVisual.accentColor
             ? rawVisual.accentColor
             : '#d62976',
-        photoDataUrl: signedPhotoUrl ?? (typeof rawVisual.photoDataUrl === 'string' ? rawVisual.photoDataUrl : undefined),
+        photoDataUrl:
+          signedPhotoUrl ??
+          (isSafeRenderedPhotoUrl(rawVisual.photoDataUrl) ? rawVisual.photoDataUrl : undefined),
       };
 
       const timestampIso = session.ended_at ?? session.created_at;
@@ -626,9 +708,15 @@ export async function fetchSquadStateRemote(
       };
     });
 
-    // Build compact Activity feed from recent reactions, comments, and joins
+    // Build compact Activity feed from the most recent reactions, comments, and joins
+    const sortedReactions = [...reactionRows].sort(
+      (a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0)
+    );
+    const sortedComments = [...commentRows].sort(
+      (a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0)
+    );
     const activities: ActivityItem[] = [];
-    for (const reaction of reactionRows.slice(-15)) {
+    for (const reaction of sortedReactions.slice(-15).reverse()) {
       if (reaction.kind === 'cheer') continue;
       const ts = new Date(reaction.created_at);
       activities.push({
@@ -644,7 +732,7 @@ export async function fetchSquadStateRemote(
         receiptId: reaction.session_id,
       });
     }
-    for (const comment of commentRows.slice(-15)) {
+    for (const comment of sortedComments.slice(-15).reverse()) {
       const ts = new Date(comment.created_at);
       activities.push({
         id: `cm_${comment.id}`,
@@ -706,6 +794,9 @@ export async function uploadProofPhotoRemote(
   const ext = mimeToExtension(mimeType);
   const safeSessionPart = sessionId ? sessionId.replace(/[^a-zA-Z0-9_-]/g, '') : 'proof';
   const filePath = `${squadId}/${userId}/${safeSessionPart}-${Date.now()}.${ext}`;
+  if (!isSafePhotoPath(filePath)) {
+    return { data: null, error: 'Invalid upload destination path.' };
+  }
 
   const { error: uploadError } = await supabase.storage
     .from(PROOF_BUCKET)
@@ -720,7 +811,7 @@ export async function uploadProofPhotoRemote(
     .from(PROOF_BUCKET)
     .createSignedUrl(filePath, SIGNED_URL_TTL_SECONDS);
 
-  if (signedError || !signedData?.signedUrl) {
+  if (signedError || !signedData?.signedUrl || !isSafeRenderedPhotoUrl(signedData.signedUrl)) {
     return { data: null, error: signedError?.message ?? 'Uploaded photo but failed to create signed URL.' };
   }
 
@@ -736,26 +827,32 @@ export async function publishReceiptRemote(
   if (!userId) return { data: null, error: 'You must be signed in to publish a receipt.' };
 
   const { receipt, squadId } = input;
-  const activeMinutes = Math.max(0, Math.round(receipt.durationMinutes));
-  const billableMinutes = Math.min(activeMinutes, Math.max(0, Math.round(receipt.billableMinutes)));
+  if (receipt.photoPath !== undefined && !isSafePhotoPath(receipt.photoPath)) {
+    return { data: null, error: 'Invalid proof photo path.' };
+  }
+
+  const activeMinutes = Math.max(0, Math.min(720, Math.round(receipt.durationMinutes)));
+  const billableMinutes = Math.min(activeMinutes, Math.min(480, Math.max(0, Math.round(receipt.billableMinutes))));
   const endedAt = new Date();
   const startedAt = new Date(endedAt.getTime() - activeMinutes * 60_000);
 
   const computedBasePts =
     receipt.basePts !== undefined
-      ? Math.max(0, Math.round(receipt.basePts))
+      ? Math.max(0, Math.min(billableMinutes, Math.round(receipt.basePts)))
       : Math.round(billableMinutes * receipt.verificationMultiplier);
+  const maxAwardedPts = Math.ceil(billableMinutes * 1.1) + 60;
   const computedFlatBonus =
     receipt.flatBonusPts !== undefined
-      ? Math.max(0, Math.round(receipt.flatBonusPts))
-      : Math.max(0, Math.round(receipt.awardedPts) - computedBasePts);
+      ? Math.max(0, Math.min(60, Math.round(receipt.flatBonusPts)))
+      : Math.max(0, Math.min(60, Math.round(receipt.awardedPts) - computedBasePts));
+  const safeAwardedPts = Math.max(0, Math.min(maxAwardedPts, Math.round(receipt.awardedPts)));
 
   // Strip inline base64 data URLs before persisting visual jsonb to Postgres
   const visualToPersist: ProofVisual = {
     style: receipt.visual.style,
-    title: receipt.visual.title,
-    subtitle: receipt.visual.subtitle,
-    snippets: receipt.visual.snippets,
+    title: receipt.visual.title.slice(0, 80),
+    subtitle: receipt.visual.subtitle.slice(0, 240),
+    snippets: receipt.visual.snippets.slice(0, 12).map((s) => s.slice(0, 160)),
     accentColor: receipt.visual.accentColor,
   };
 
@@ -763,8 +860,8 @@ export async function publishReceiptRemote(
     ...(receipt.id ? { id: receipt.id } : {}),
     user_id: userId,
     squad_id: squadId,
-    subject: receipt.subject.trim(),
-    goal_text: receipt.goalText.trim(),
+    subject: receipt.subject.trim().slice(0, 80),
+    goal_text: receipt.goalText.trim().slice(0, 240),
     status: 'completed',
     started_at: startedAt.toISOString(),
     last_heartbeat_at: endedAt.toISOString(),
@@ -774,11 +871,11 @@ export async function publishReceiptRemote(
     was_capped: receipt.wasCapped,
     base_pts: computedBasePts,
     flat_bonus_pts: computedFlatBonus,
-    awarded_pts: Math.max(0, Math.round(receipt.awardedPts)),
+    awarded_pts: safeAwardedPts,
     verification_multiplier: receipt.verificationMultiplier,
     started_fast_bonus: receipt.startedFastBonus,
     coop_verified: receipt.coopVerified,
-    coop_partner: receipt.coopPartner ?? null,
+    coop_partner: receipt.coopPartner ? receipt.coopPartner.slice(0, 60) : null,
     visual: visualToPersist,
   };
 
@@ -799,11 +896,11 @@ export async function publishReceiptRemote(
     .insert({
       session_id: sessionId,
       proof_type: receipt.proofType,
-      recap_text: receipt.recapText.trim(),
+      recap_text: receipt.recapText.trim().slice(0, 1000),
       photo_path: receipt.photoPath ?? null,
       quiz_payload: receipt.quizPayload ?? null,
       ai_verified: receipt.aiVerified ?? receipt.proofType !== 'honor_only',
-      ai_feedback: receipt.aiFeedback.trim(),
+      ai_feedback: receipt.aiFeedback.trim().slice(0, 500),
     })
     .select('id')
     .single();
@@ -864,7 +961,7 @@ export async function addCommentRemote(
   explicitUserId?: string
 ): Promise<SyncResult<Comment>> {
   if (!supabase) return { data: null, error: NOT_CONFIGURED_ERROR };
-  const trimmed = text.trim();
+  const trimmed = text.trim().slice(0, 500);
   if (!trimmed) return { data: null, error: 'Comment cannot be empty.' };
 
   const userId = await resolveUserId(explicitUserId);
@@ -884,7 +981,7 @@ export async function addCommentRemote(
     return { data: null, error: error?.message ?? 'Could not post comment.' };
   }
 
-  const row = data as CommentRow;
+  const row = data as Pick<CommentRow, 'id' | 'author_id' | 'text' | 'created_at'>;
   return {
     data: {
       id: row.id,
@@ -894,6 +991,93 @@ export async function addCommentRemote(
     },
     error: null,
   };
+}
+
+/**
+ * Resolves a Cap? challenge on a receipt owned by the caller.
+ * Uses the `resolve_session_cap` RPC when available (atomically marks proof verified,
+ * restores multiplier to 1.0, clears cap reactions, and posts the clarification comment).
+ * Falls back cleanly to RLS-safe direct proof update + comment if the RPC is not yet deployed.
+ */
+export async function resolveCapRemote(
+  sessionId: string,
+  note: string,
+  photoPath?: string
+): Promise<SyncResult<ResolveCapResult>> {
+  if (!supabase) return { data: null, error: NOT_CONFIGURED_ERROR };
+  if (!sessionId) return { data: null, error: 'Session ID is required.' };
+  if (photoPath !== undefined && !isSafePhotoPath(photoPath)) {
+    return { data: null, error: 'Invalid proof photo path.' };
+  }
+
+  const userId = await resolveUserId();
+  if (!userId) return { data: null, error: 'You must be signed in to resolve a Cap? check.' };
+
+  const cleanNote = note.trim().slice(0, 500);
+  const { data: rpcData, error: rpcError } = await supabase.rpc('resolve_session_cap', {
+    p_session_id: sessionId,
+    p_note: cleanNote,
+    p_photo_path: photoPath ?? null,
+  });
+
+  if (!rpcError) {
+    const payload = (rpcData ?? {}) as { comment_id?: string | null; comment_created_at?: string | null };
+    const comment: Comment | undefined =
+      cleanNote && payload.comment_id
+        ? {
+            id: payload.comment_id,
+            authorId: userId,
+            text: cleanNote,
+            createdAt: payload.comment_created_at
+              ? formatRelativeTime(payload.comment_created_at)
+              : 'just now',
+          }
+        : undefined;
+    return { data: { resolved: true, usedRpc: true, comment }, error: null };
+  }
+
+  const isMissingRpc =
+    rpcError.code === '42883' ||
+    rpcError.code === 'PGRST202' ||
+    /resolve_session_cap/i.test(rpcError.message);
+
+  if (!isMissingRpc) {
+    return { data: null, error: rpcError.message };
+  }
+
+  // Fallback for older DB deployments without the RPC: RLS-safe proof update + comment
+  const feedback = cleanNote
+    ? `Cap? resolved: ${cleanNote.slice(0, 460)}`
+    : 'Cap? resolved with extra proof.';
+
+  const proofUpdate: Record<string, unknown> = {
+    ai_verified: true,
+    ai_feedback: feedback.slice(0, 500),
+  };
+  if (photoPath) {
+    proofUpdate.photo_path = photoPath;
+    proofUpdate.proof_type = 'photo';
+  }
+
+  const { error: proofError } = await supabase
+    .from('proofs')
+    .update(proofUpdate)
+    .eq('session_id', sessionId);
+  if (proofError) return { data: null, error: proofError.message };
+
+  await supabase
+    .from('focus_sessions')
+    .update({ verification_multiplier: 1.0 })
+    .eq('id', sessionId)
+    .eq('user_id', userId);
+
+  let comment: Comment | undefined;
+  if (cleanNote) {
+    const commentRes = await addCommentRemote(sessionId, cleanNote, userId);
+    if (commentRes.data) comment = commentRes.data;
+  }
+
+  return { data: { resolved: true, usedRpc: false, comment }, error: null };
 }
 
 // ---------------------------------------------------------------------------

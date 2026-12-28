@@ -19,7 +19,7 @@ export function VouchLogoMark({
       viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={`group shrink-0 select-none transition-transform duration-200 hover:scale-105 hover:-rotate-3 active:scale-95 ${className}`}
+      className={`group shrink-0 select-none transition-transform duration-150 ease-out hover:scale-105 hover:-rotate-3 active:scale-95 ${className}`}
       aria-label="Vouch logo"
     >
       <defs>
@@ -104,11 +104,11 @@ export function VouchWordmark({
     <div className="inline-flex items-center gap-2.5">
       <VouchLogoMark size={markSize} />
       <div className={hideTextClass}>
-        <span className="font-display text-primary block text-[21px] font-extrabold leading-none tracking-[-0.03em]">
+        <span className="font-display text-primary block text-[21px] font-extrabold leading-none tracking-[-0.035em]">
           Vouch
         </span>
         {showTagline && (
-          <span className="text-muted mt-0.5 block text-[10px] font-semibold tracking-wide">
+          <span className="text-muted mt-0.5 block text-[10px] font-medium tracking-[0.01em]">
             No-cap study proof
           </span>
         )}

@@ -5,12 +5,12 @@
 :root {
   --bg-canvas: #fafafa;
   --bg-surface: #ffffff;
-  --bg-elevated: #f3f4f6;
-  --border-hairline: #dbdbdb;
-  --border-subtle: #efefef;
-  --text-primary: #0f172a;
-  --text-secondary: #64748b;
-  --text-muted: #8e8e8e;
+  --bg-elevated: #f4f4f5;
+  --border-hairline: #e4e4e7;
+  --border-subtle: #f4f4f5;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
   --accent-blue: #0095f6;
   --accent-blue-hover: #1877f2;
   --accent-verified: #10b981;
@@ -21,14 +21,14 @@
 }
 
 .dark {
-  --bg-canvas: #000000;
-  --bg-surface: #121212;
-  --bg-elevated: #1e1e1e;
-  --border-hairline: #262626;
-  --border-subtle: #1f1f1f;
-  --text-primary: #f5f5f5;
-  --text-secondary: #a8a8a8;
-  --text-muted: #737373;
+  --bg-canvas: #09090b;
+  --bg-surface: #111113;
+  --bg-elevated: #18181b;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
   --accent-blue: #0095f6;
   --accent-blue-hover: #38a9ff;
 }
@@ -44,8 +44,20 @@ body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+}
+
+:focus-visible {
+  outline: 2px solid rgba(0, 149, 246, 0.5);
+  outline-offset: 2px;
 }
 
 .font-display {
@@ -345,6 +357,36 @@ body {
   animation: emoji-float 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-elevated) 25%,
+    rgba(113, 113, 122, 0.14) 50%,
+    var(--bg-elevated) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.dark .skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-elevated) 25%,
+    rgba(255, 255, 255, 0.06) 50%,
+    var(--bg-elevated) 75%
+  );
+  background-size: 200% 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-heart-burst,
   .animate-live-pulse,
@@ -355,7 +397,8 @@ body {
   .animate-spark-fly,
   .animate-confetti-fall,
   .animate-emoji-float,
-  .bar-shimmer::after {
+  .bar-shimmer::after,
+  .skeleton {
     animation: none !important;
   }
 }

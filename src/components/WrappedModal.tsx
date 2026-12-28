@@ -26,10 +26,10 @@ export interface WrappedModalProps {
 const SLIDE_COUNT = 4;
 
 const SLIDE_BACKGROUNDS = [
-  'linear-gradient(155deg, #3b46b8 0%, #962fbf 34%, #d62976 68%, #fa7e1e 100%)',
-  'linear-gradient(155deg, #0f172a 0%, #0e7490 48%, #10b981 100%)',
-  'linear-gradient(155deg, #431407 0%, #ea580c 46%, #d62976 100%)',
-  'linear-gradient(155deg, #1e1b4b 0%, #7c3aed 52%, #ec4899 100%)',
+  'linear-gradient(155deg, #2e3485 0%, #6d28d9 38%, #be185d 74%, #c2410c 100%)',
+  'linear-gradient(155deg, #09090b 0%, #155e75 52%, #065f46 100%)',
+  'linear-gradient(155deg, #18181b 0%, #9a3412 52%, #9d174d 100%)',
+  'linear-gradient(155deg, #09090b 0%, #3f3f46 42%, #4c1d95 100%)',
 ];
 
 export function WrappedModal({
@@ -168,7 +168,7 @@ export function WrappedModal({
       aria-modal="true"
       aria-label="Vouch Wrapped weekly squad recap"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-0 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/92 p-0 backdrop-blur-sm sm:p-6"
     >
       {/* Desktop prev button */}
       {slideIndex > 0 && (
@@ -179,7 +179,7 @@ export function WrappedModal({
             goPrev();
           }}
           aria-label="Previous slide"
-          className="hidden h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25 sm:mr-4 sm:flex"
+          className="hidden h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white transition duration-150 ease-out hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:mr-4 sm:flex"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -188,28 +188,26 @@ export function WrappedModal({
       {/* Story card */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-fade-up relative flex h-full w-full flex-col justify-between overflow-hidden text-white sm:h-[680px] sm:max-w-[400px] sm:rounded-3xl sm:border sm:border-white/15 sm:shadow-2xl"
+        className="animate-fade-up relative flex h-full w-full flex-col justify-between overflow-hidden text-white sm:h-[680px] sm:max-w-[400px] sm:rounded-3xl sm:border sm:border-white/10 sm:shadow-lg"
         style={{ background: SLIDE_BACKGROUNDS[slideIndex] }}
       >
-        {/* Subtle depth overlay */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/55" />
-        <div className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full bg-white/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-20 -left-12 h-60 w-60 rounded-full bg-black/25 blur-3xl" />
+        {/* Subtle tonal depth overlay */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/60" />
 
         {/* Progress bars & header */}
-        <div className="relative z-20 px-4 pt-4">
-          <div className="mb-3 flex gap-1.5">
+        <div className="relative z-20 px-6 pt-4">
+          <div className="mb-4 flex gap-2">
             {slideLabels.map((label, idx) => (
               <button
                 key={label}
                 type="button"
                 onClick={() => setSlideIndex(idx)}
                 aria-label={`Go to slide ${idx + 1}: ${label}`}
-                className="group flex flex-1 flex-col gap-1 py-0.5 text-left"
+                className="flex flex-1 rounded-full py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
               >
-                <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/30">
+                <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/25">
                   <div
-                    className={`h-full rounded-full bg-white transition-all duration-300 ${
+                    className={`h-full rounded-full bg-white transition-all duration-200 ease-out ${
                       idx <= slideIndex ? 'w-full' : 'w-0'
                     }`}
                   />
@@ -218,14 +216,14 @@ export function WrappedModal({
             ))}
           </div>
 
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5">
               <VouchLogoMark size={28} />
               <div>
-                <p className="font-display text-sm font-extrabold leading-tight tracking-tight text-white">
+                <p className="font-display text-sm font-extrabold leading-tight tracking-[-0.025em] text-white">
                   Vouch Wrapped
                 </p>
-                <p className="text-[11px] font-medium text-white/80">
+                <p className="text-[11px] font-medium text-white/75 tabular-nums">
                   {squad.name} · {slideIndex + 1}/{SLIDE_COUNT}
                 </p>
               </div>
@@ -235,7 +233,7 @@ export function WrappedModal({
               type="button"
               onClick={onClose}
               aria-label="Close wrapped recap"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white transition hover:bg-black/50"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-black/30 text-white transition duration-150 ease-out hover:bg-black/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
             >
               <X className="h-4 w-4" />
             </button>
@@ -261,59 +259,62 @@ export function WrappedModal({
 
           {/* Slide 1: Squad Co-Op Result */}
           {slideIndex === 0 && (
-            <div key="slide-0" className="animate-fade-up pointer-events-none relative z-20 w-full">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3.5 py-1 text-[11px] font-bold uppercase tracking-wider backdrop-blur-md">
+            <div
+              key="slide-0"
+              className="animate-fade-up pointer-events-none relative z-20 w-full space-y-4"
+            >
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/90 backdrop-blur-sm">
                 <Trophy className="h-3.5 w-3.5" /> Squad Co-Op Result
               </span>
 
-              <div className="mt-6 rounded-3xl border border-white/20 bg-black/25 p-6 shadow-xl backdrop-blur-md">
-                <p className="text-xs font-semibold uppercase tracking-widest text-white/75">
+              <div className="rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-white/70">
                   Weekly Points Earned
                 </p>
-                <p className="font-display mt-2 text-5xl font-extrabold leading-none tracking-tight tabular-nums">
+                <p className="font-display mt-2 text-5xl font-extrabold leading-none tracking-[-0.04em] tabular-nums">
                   {stats.totalPts.toLocaleString()}
                 </p>
-                <p className="mt-1.5 text-sm font-medium text-white/80">
+                <p className="mt-2 text-sm font-medium text-white/75 tabular-nums">
                   of {squad.weeklyCoopTargetPts.toLocaleString()} pt target
                 </p>
 
-                <div className="mt-5 h-3 w-full overflow-hidden rounded-full bg-white/20">
+                <div className="mt-6 h-2 w-full overflow-hidden rounded-full bg-white/15">
                   <div
-                    className="bar-shimmer h-full rounded-full bg-white transition-all duration-500"
+                    className="h-full rounded-full bg-white transition-all duration-200 ease-out"
                     style={{ width: `${Math.min(100, stats.pctHit)}%` }}
                   />
                 </div>
 
-                <div className="mt-3 flex items-center justify-between text-xs font-bold">
-                  <span className="rounded-full bg-white/20 px-2.5 py-0.5 tabular-nums">
+                <div className="mt-3 flex items-center justify-between text-xs font-semibold">
+                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 tabular-nums">
                     {stats.pctHit}% hit
                   </span>
-                  <span className="text-white/90">
+                  <span className="text-white/85 tabular-nums">
                     {stats.coopHit
-                      ? '+10% Co-Op Bonus!'
+                      ? '+10% Co-Op Bonus'
                       : `${stats.remainingPts.toLocaleString()} pts to go`}
                   </span>
                 </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2.5">
-                <div className="rounded-2xl border border-white/15 bg-white/12 px-2 py-3 backdrop-blur-sm">
-                  <p className="font-display text-xl font-extrabold tabular-nums">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-2xl border border-white/12 bg-black/25 p-4 backdrop-blur-sm">
+                  <p className="font-display text-xl font-extrabold tracking-[-0.025em] tabular-nums">
                     {entries.length}
                   </p>
-                  <p className="text-[11px] font-medium text-white/80">Members</p>
+                  <p className="text-[11px] font-medium text-white/70">Members</p>
                 </div>
-                <div className="rounded-2xl border border-white/15 bg-white/12 px-2 py-3 backdrop-blur-sm">
-                  <p className="font-display text-xl font-extrabold tabular-nums">
+                <div className="rounded-2xl border border-white/12 bg-black/25 p-4 backdrop-blur-sm">
+                  <p className="font-display text-xl font-extrabold tracking-[-0.025em] tabular-nums">
                     {stats.totalSessions}
                   </p>
-                  <p className="text-[11px] font-medium text-white/80">Receipts</p>
+                  <p className="text-[11px] font-medium text-white/70">Receipts</p>
                 </div>
-                <div className="rounded-2xl border border-white/15 bg-white/12 px-2 py-3 backdrop-blur-sm">
-                  <p className="font-display text-xl font-extrabold tabular-nums">
+                <div className="rounded-2xl border border-white/12 bg-black/25 p-4 backdrop-blur-sm">
+                  <p className="font-display text-xl font-extrabold tracking-[-0.025em] tabular-nums">
                     {stats.totalHours}h
                   </p>
-                  <p className="text-[11px] font-medium text-white/80">Focused</p>
+                  <p className="text-[11px] font-medium text-white/70">Focused</p>
                 </div>
               </div>
             </div>
@@ -321,39 +322,42 @@ export function WrappedModal({
 
           {/* Slide 2: Most Improved Comeback */}
           {slideIndex === 1 && (
-            <div key="slide-1" className="animate-fade-up pointer-events-none relative z-20 w-full">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3.5 py-1 text-[11px] font-bold uppercase tracking-wider backdrop-blur-md">
+            <div
+              key="slide-1"
+              className="animate-fade-up pointer-events-none relative z-20 w-full space-y-4"
+            >
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/90 backdrop-blur-sm">
                 <TrendingUp className="h-3.5 w-3.5" /> Most Improved Comeback
               </span>
 
               {stats.mostImproved ? (
-                <div className="mt-6 flex flex-col items-center rounded-3xl border border-white/20 bg-black/25 p-6 shadow-xl backdrop-blur-md">
+                <div className="flex flex-col items-center rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
                   <Avatar member={stats.mostImproved.member} size="xl" ring="verified" />
-                  <h3 className="font-display mt-4 text-2xl font-extrabold tracking-tight">
+                  <h3 className="font-display mt-4 text-2xl font-extrabold tracking-[-0.03em]">
                     {stats.mostImproved.member.displayName}
                   </h3>
-                  <p className="text-xs font-medium text-white/75">
+                  <p className="text-xs font-medium text-white/70">
                     @{stats.mostImproved.member.username} · {stats.mostImproved.member.major}
                   </p>
 
-                  <p className="font-display mt-5 text-5xl font-extrabold leading-none tracking-tight text-emerald-300 tabular-nums">
+                  <p className="font-display mt-6 text-5xl font-extrabold leading-none tracking-[-0.04em] text-emerald-300 tabular-nums">
                     {stats.mostImproved.improvementPct >= 0 ? '+' : ''}
                     {stats.mostImproved.improvementPct}%
                   </p>
-                  <p className="mt-2 text-xs font-semibold text-white/85">
+                  <p className="mt-2 text-xs font-medium text-white/80 tabular-nums">
                     {stats.mostImproved.baselineFloorMinutes}m/day floor →{' '}
                     {stats.mostImproved.currentWeekAvgMinutes}m/day this week
                   </p>
 
-                  <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-3.5 py-1 text-xs font-extrabold text-emerald-950">
+                  <div className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/15 px-3 py-1 text-xs font-semibold text-emerald-200 tabular-nums">
                     <Sparkles className="h-3.5 w-3.5" />+
                     {stats.mostImproved.improvementBonusPts} Comeback pts
                   </div>
                 </div>
               ) : (
-                <div className="mt-6 rounded-3xl border border-white/20 bg-black/25 p-6 backdrop-blur-md">
-                  <p className="text-sm font-medium text-white/85">
-                    No squad entries yet this week. Log a focus block to start the comeback race!
+                <div className="rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
+                  <p className="text-sm font-medium leading-[1.55] text-white/80">
+                    No squad entries yet this week. Log a focus block to start the comeback race.
                   </p>
                 </div>
               )}
@@ -362,41 +366,44 @@ export function WrappedModal({
 
           {/* Slide 3: Most Consistent / Streak King */}
           {slideIndex === 2 && (
-            <div key="slide-2" className="animate-fade-up pointer-events-none relative z-20 w-full">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3.5 py-1 text-[11px] font-bold uppercase tracking-wider backdrop-blur-md">
+            <div
+              key="slide-2"
+              className="animate-fade-up pointer-events-none relative z-20 w-full space-y-4"
+            >
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/90 backdrop-blur-sm">
                 <Flame className="h-3.5 w-3.5" /> Most Consistent · Streak King
               </span>
 
               {stats.streakKing ? (
-                <div className="mt-6 flex flex-col items-center rounded-3xl border border-white/20 bg-black/25 p-6 shadow-xl backdrop-blur-md">
+                <div className="flex flex-col items-center rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
                   <Avatar member={stats.streakKing.member} size="xl" ring="ig" />
-                  <h3 className="font-display mt-4 text-2xl font-extrabold tracking-tight">
+                  <h3 className="font-display mt-4 text-2xl font-extrabold tracking-[-0.03em]">
                     {stats.streakKing.member.displayName}
                   </h3>
-                  <p className="text-xs font-medium text-white/75">
+                  <p className="text-xs font-medium text-white/70">
                     @{stats.streakKing.member.username}
                   </p>
 
-                  <div className="mt-5 flex items-baseline gap-1.5">
-                    <span className="font-display text-6xl font-extrabold leading-none tracking-tight text-amber-200 tabular-nums">
+                  <div className="mt-6 flex items-baseline gap-2">
+                    <span className="font-display text-6xl font-extrabold leading-none tracking-[-0.04em] text-white tabular-nums">
                       {stats.streakKing.member.streakDays}
                     </span>
-                    <span className="font-display text-xl font-bold text-white/85">days</span>
+                    <span className="font-display text-lg font-semibold text-white/75">days</span>
                   </div>
-                  <p className="mt-2 text-xs font-semibold text-white/85">
+                  <p className="mt-2 text-xs font-medium text-white/80 tabular-nums">
                     {stats.streakKing.member.daysActiveThisWeek}/7 active days ·{' '}
                     {stats.streakKing.member.sessionsCount} sessions
                   </p>
 
                   {stats.streakKing.consistencyQualified && (
-                    <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-3.5 py-1 text-xs font-extrabold text-amber-950">
-                      <Flame className="h-3.5 w-3.5" /> +40 Consistency Bonus
+                    <div className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/12 px-3 py-1 text-xs font-semibold text-white tabular-nums">
+                      <Flame className="h-3.5 w-3.5 text-amber-300" /> +40 Consistency Bonus
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="mt-6 rounded-3xl border border-white/20 bg-black/25 p-6 backdrop-blur-md">
-                  <p className="text-sm font-medium text-white/85">
+                <div className="rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
+                  <p className="text-sm font-medium leading-[1.55] text-white/80">
                     Build a 4-day streak this week to unlock the +40 Consistency Bonus.
                   </p>
                 </div>
@@ -406,51 +413,54 @@ export function WrappedModal({
 
           {/* Slide 4: Playful Cap Survivor + Copy Summary */}
           {slideIndex === 3 && (
-            <div key="slide-3" className="animate-fade-up pointer-events-none relative z-20 w-full">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3.5 py-1 text-[11px] font-bold uppercase tracking-wider backdrop-blur-md">
+            <div
+              key="slide-3"
+              className="animate-fade-up pointer-events-none relative z-20 w-full space-y-4"
+            >
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/90 backdrop-blur-sm">
                 <ShieldCheck className="h-3.5 w-3.5" /> Playful Cap Survivor
               </span>
 
-              <div className="mt-6 flex flex-col items-center rounded-3xl border border-white/20 bg-black/25 p-6 shadow-xl backdrop-blur-md">
+              <div className="flex flex-col items-center rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
                 {stats.capSurvivor ? (
                   <>
                     <Avatar member={stats.capSurvivor.entry.member} size="xl" ring="live" />
-                    <h3 className="font-display mt-4 text-2xl font-extrabold tracking-tight">
+                    <h3 className="font-display mt-4 text-2xl font-extrabold tracking-[-0.03em]">
                       {stats.capSurvivor.entry.member.displayName}
                     </h3>
-                    <p className="text-xs font-medium text-white/75">
+                    <p className="text-xs font-medium text-white/70">
                       @{stats.capSurvivor.entry.member.username}
                     </p>
 
-                    <div className="mt-4 rounded-2xl bg-white/15 px-4 py-2.5">
-                      <p className="font-display text-3xl font-extrabold leading-none tabular-nums">
+                    <div className="mt-4 rounded-xl border border-white/10 bg-white/10 px-4 py-2.5">
+                      <p className="font-display text-3xl font-extrabold leading-none tracking-[-0.03em] tabular-nums">
                         {stats.capSurvivor.capsReceived}
                       </p>
-                      <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+                      <p className="mt-1 text-[11px] font-medium uppercase tracking-[0.06em] text-white/75">
                         Playful Cap? Check{stats.capSurvivor.capsReceived === 1 ? '' : 's'}
                       </p>
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/25 bg-white/15 text-4xl shadow-lg">
-                      🛡️
+                    <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/15 bg-white/10 text-4xl">
+                      <ShieldCheck className="h-9 w-9 text-white/90" />
                     </div>
-                    <h3 className="font-display mt-4 text-2xl font-extrabold tracking-tight">
-                      Clean Sweep!
+                    <h3 className="font-display mt-4 text-2xl font-extrabold tracking-[-0.03em]">
+                      Clean Sweep
                     </h3>
-                    <p className="mt-1.5 text-sm text-white/80">
+                    <p className="mt-2 text-sm leading-[1.55] text-white/75 tabular-nums">
                       Zero playful Cap? checks across {receipts.length} squad receipt
                       {receipts.length === 1 ? '' : 's'}.
                     </p>
                   </>
                 )}
 
-                <div className="mt-4 flex flex-wrap justify-center gap-2 text-xs font-bold">
-                  <span className="rounded-full bg-white/15 px-3 py-1 tabular-nums">
+                <div className="mt-4 flex flex-wrap justify-center gap-2 text-xs font-medium text-white/85">
+                  <span className="rounded-full border border-white/10 bg-white/10 px-3 py-1 tabular-nums">
                     {stats.totalVouches} total vouches
                   </span>
-                  <span className="rounded-full bg-white/15 px-3 py-1 tabular-nums">
+                  <span className="rounded-full border border-white/10 bg-white/10 px-3 py-1 tabular-nums">
                     {stats.totalCaps} total Cap?
                   </span>
                 </div>
@@ -459,11 +469,11 @@ export function WrappedModal({
               <button
                 type="button"
                 onClick={handleCopySummary}
-                className="pointer-events-auto mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-white px-5 py-3.5 text-sm font-extrabold text-neutral-900 shadow-lg transition hover:scale-[1.01] hover:bg-white/95 active:scale-[0.98]"
+                className="pointer-events-auto inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-[#09090b] transition duration-150 ease-out hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 active:scale-[0.98]"
               >
                 {copied ? (
                   <>
-                    <Check className="h-4 w-4 text-emerald-600" /> Summary copied!
+                    <Check className="h-4 w-4 text-emerald-600" /> Summary copied
                   </>
                 ) : (
                   <>
@@ -476,20 +486,20 @@ export function WrappedModal({
         </div>
 
         {/* Bottom slide hint / nav */}
-        <div className="relative z-20 flex items-center justify-between px-5 pb-5 pt-2 text-[11px] font-semibold text-white/75">
+        <div className="relative z-20 flex items-center justify-between px-6 pb-6 pt-2 text-xs font-medium text-white/75">
           <button
             type="button"
             onClick={goPrev}
             disabled={slideIndex === 0}
-            className="rounded-full bg-white/12 px-3 py-1.5 transition hover:bg-white/22 disabled:opacity-30"
+            className="rounded-lg border border-white/10 bg-white/10 px-3 py-1.5 transition duration-150 ease-out hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-30"
           >
             Back
           </button>
-          <span>Tap sides · Esc to close</span>
+          <span className="text-[11px] text-white/60">Tap sides · Esc to close</span>
           <button
             type="button"
             onClick={goNext}
-            className="rounded-full bg-white/18 px-3 py-1.5 text-white transition hover:bg-white/30"
+            className="rounded-lg border border-white/15 bg-white/15 px-3 py-1.5 text-white transition duration-150 ease-out hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
           >
             {slideIndex < SLIDE_COUNT - 1 ? 'Next' : 'Done'}
           </button>
@@ -505,7 +515,7 @@ export function WrappedModal({
             goNext();
           }}
           aria-label="Next slide"
-          className="hidden h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25 sm:ml-4 sm:flex"
+          className="hidden h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white transition duration-150 ease-out hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:ml-4 sm:flex"
         >
           <ChevronRight className="h-5 w-5" />
         </button>

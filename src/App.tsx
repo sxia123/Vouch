@@ -28,6 +28,7 @@ import {
   LIVE_STORAGE_KEY,
   loadLiveState,
   MODE_STORAGE_KEY,
+  sanitizeAppState,
 } from './lib/storage';
 import { StoryTray } from './components/StoryTray';
 import { StoryViewer } from './components/StoryViewer';
@@ -44,15 +45,18 @@ import { LiveOnboarding } from './components/LiveOnboarding';
 import { WrappedModal } from './components/WrappedModal';
 import { EditProfileModal, type EditProfileUpdates } from './components/EditProfileModal';
 import { CapResolveModal } from './components/CapResolveModal';
+import { FeedSkeleton, LeaderboardSkeleton } from './components/Skeletons';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   addCommentRemote,
   fetchSquadStateRemote,
   publishReceiptRemote,
+  resolveCapRemote,
   signOutRemote,
   subscribeToSquad,
   toggleReactionRemote,
   updateProfileRemote,
+  updateSquadRemote,
   uploadProofPhotoRemote,
 } from './lib/sync';
 
@@ -77,6 +81,24 @@ function readJoinCodeFromUrl(): string | null {
   }
 }
 
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const mimeMatch = /^data:(image\/(?:jpeg|png|webp));base64$/i.exec(header);
+    if (!mimeMatch) return null;
+    const binary = window.atob(dataUrl.slice(commaIdx + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeMatch[1].toLowerCase() });
+  } catch {
+    return null;
+  }
+}
+
 function isQuotaError(err: unknown): boolean {
   if (!(err instanceof DOMException)) return false;
   return (
@@ -91,9 +113,9 @@ function loadDemoState(): AppState {
   try {
     const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as AppState;
-      if (parsed?.members?.length && parsed?.receipts && parsed?.squad) {
-        return parsed;
+      const sanitized = sanitizeAppState(JSON.parse(raw));
+      if (sanitized && sanitized.members.length > 0) {
+        return sanitized;
       }
     }
   } catch {
@@ -136,6 +158,7 @@ export default function App() {
   const [coopPartnerId, setCoopPartnerId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [showConfetti, setShowConfetti] = useState(false);
+  const [cloudLoading, setCloudLoading] = useState(false);
   const quotaWarnedRef = useRef(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -195,14 +218,28 @@ export default function App() {
 
   // Keep Live Mode synced in real time when connected to Supabase
   useEffect(() => {
-    if (mode !== 'live' || !cloudSquadId || !isSupabaseConfigured()) return;
+    if (mode !== 'live' || !cloudSquadId || !isSupabaseConfigured()) {
+      setCloudLoading(false);
+      return;
+    }
     let cancelled = false;
     let timer: number | undefined;
+    let firstLoad = true;
 
     const refresh = async () => {
-      const res = await fetchSquadStateRemote(cloudSquadId);
-      if (!cancelled && res.data) {
-        setLiveState(res.data);
+      if (firstLoad) {
+        setCloudLoading(true);
+      }
+      try {
+        const res = await fetchSquadStateRemote(cloudSquadId);
+        if (!cancelled && res.data) {
+          setLiveState(res.data);
+        }
+      } finally {
+        if (!cancelled && firstLoad) {
+          firstLoad = false;
+          setCloudLoading(false);
+        }
       }
     };
 
@@ -216,6 +253,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      setCloudLoading(false);
       if (timer) window.clearTimeout(timer);
       unsubscribe();
     };
@@ -506,6 +544,12 @@ export default function App() {
       squad: { ...prev.squad, dailyCapMinutes: minutes },
     }));
     showToast(`Daily healthy cap set to ${minutes / 60} hours.`);
+    if (isCloudLive && cloudSquadId) {
+      void (async () => {
+        const res = await updateSquadRemote(cloudSquadId, { dailyCapMinutes: minutes });
+        if (res.error) showToast(`Cloud sync failed: ${res.error}`);
+      })();
+    }
   };
 
   const handleSaveProfile = (updates: EditProfileUpdates) => {
@@ -532,17 +576,29 @@ export default function App() {
     setShowEditProfile(false);
     showToast('Profile & squad settings updated!');
     if (isCloudLive) {
-      void updateProfileRemote({
-        displayName: updates.displayName,
-        major: updates.major,
-        bio: updates.bio,
-        avatarGradient: updates.avatarGradient,
-      });
+      void (async () => {
+        const [profileRes, squadRes] = await Promise.all([
+          updateProfileRemote({
+            displayName: updates.displayName,
+            major: updates.major,
+            bio: updates.bio,
+            avatarGradient: updates.avatarGradient,
+          }),
+          cloudSquadId
+            ? updateSquadRemote(cloudSquadId, {
+                name: updates.squadName,
+                dailyCapMinutes: updates.dailyCapMinutes,
+              })
+            : Promise.resolve({ data: null, error: null }),
+        ]);
+        const err = profileRes.error ?? squadRes.error;
+        if (err) showToast(`Cloud sync failed: ${err}`);
+      })();
     }
   };
 
   const handleResolveCap = (receiptId: string, note: string, photoDataUrl?: string) => {
-    const cleanNote = note.trim();
+    const cleanNote = note.trim().slice(0, 500);
     updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
@@ -590,6 +646,31 @@ export default function App() {
     }));
     setResolvingReceipt(null);
     showToast('Cap? resolved — receipt verified (1.0×)!');
+
+    if (isCloudLive && cloudSquadId) {
+      void (async () => {
+        let uploadedPhotoPath: string | undefined;
+        if (photoDataUrl && photoDataUrl.startsWith('data:image/')) {
+          const blob = dataUrlToBlob(photoDataUrl);
+          if (blob) {
+            const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob, receiptId);
+            if (uploadRes.data) {
+              uploadedPhotoPath = uploadRes.data.path;
+            } else if (uploadRes.error) {
+              showToast(`Photo upload failed: ${uploadRes.error}`);
+            }
+          }
+        }
+
+        const resolveRes = await resolveCapRemote(receiptId, cleanNote, uploadedPhotoPath);
+        if (resolveRes.error) {
+          showToast(`Cloud sync failed: ${resolveRes.error}`);
+          return;
+        }
+        const refreshed = await fetchSquadStateRemote(cloudSquadId);
+        if (refreshed.data) setLiveState(refreshed.data);
+      })();
+    }
   };
 
   const handleJoinBlock = (member: Member) => {
@@ -648,21 +729,21 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="flex items-center px-1.5 text-left transition active:scale-95"
+            className="flex items-center rounded-xl px-1.5 py-1 text-left transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-95"
           >
             <VouchWordmark markSize={34} showTagline hideTextClass="hidden lg:block" />
           </button>
 
           {/* Demo / Live Mode Switcher */}
           <div className="hidden lg:block">
-            <div className="bg-elevated grid grid-cols-2 gap-1 rounded-xl p-1">
+            <div className="bg-elevated border-hairline grid grid-cols-2 gap-1 rounded-xl border p-1">
               <button
                 type="button"
                 onClick={() => switchMode('demo')}
-                className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                className={`rounded-lg py-1.5 text-[11px] font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
                   mode === 'demo'
-                    ? 'bg-surface text-primary shadow-sm'
-                    : 'text-muted hover:text-primary'
+                    ? 'bg-surface text-primary border-hairline border'
+                    : 'text-muted hover:text-primary border border-transparent'
                 }`}
               >
                 Demo
@@ -670,13 +751,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => switchMode('live')}
-                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
                   mode === 'live'
-                    ? 'bg-surface text-emerald-600 shadow-sm dark:text-emerald-400'
-                    : 'text-muted hover:text-primary'
+                    ? 'bg-surface text-primary border-hairline border'
+                    : 'text-muted hover:text-primary border border-transparent'
                 }`}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${mode === 'live' ? 'bg-emerald-500' : 'bg-current opacity-40'}`} />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    mode === 'live' ? 'bg-emerald-500' : 'bg-current opacity-35'
+                  }`}
+                />
                 Live
               </button>
             </div>
@@ -691,15 +776,15 @@ export default function App() {
                   key={item.key}
                   type="button"
                   onClick={() => setActiveTab(item.key)}
-                  className={`group flex w-full items-center justify-center gap-3.5 rounded-xl px-3 py-2.5 text-sm transition active:scale-[0.97] lg:justify-start ${
+                  className={`group flex w-full items-center justify-center gap-3.5 rounded-xl px-3 py-2.5 text-sm transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98] lg:justify-start ${
                     isActive
-                      ? 'bg-elevated text-primary font-extrabold'
+                      ? 'bg-elevated text-primary font-bold'
                       : 'text-secondary hover:bg-elevated hover:text-primary font-medium'
                   }`}
                 >
                   <Icon
-                    className={`h-6 w-6 shrink-0 transition-transform duration-150 ${
-                      isActive ? 'scale-105 stroke-[2.5]' : 'stroke-[1.9] group-hover:scale-105'
+                    className={`h-5 w-5 shrink-0 transition-transform duration-150 ease-out ${
+                      isActive ? 'scale-105 stroke-[2.4]' : 'stroke-[1.8] group-hover:scale-105'
                     }`}
                   />
                   <span className="hidden lg:inline">{item.label}</span>
@@ -714,7 +799,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => switchMode(mode === 'demo' ? 'live' : 'demo')}
-            className="text-secondary hover:bg-elevated flex w-full items-center justify-center rounded-xl py-2 text-[10px] font-extrabold uppercase lg:hidden"
+            className="text-secondary hover:bg-elevated hover:text-primary flex w-full items-center justify-center rounded-xl py-2 text-[10px] font-bold uppercase tracking-wide transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:hidden"
             title="Switch Demo / Live Mode"
           >
             {mode === 'live' ? 'LIVE' : 'DEMO'}
@@ -723,19 +808,19 @@ export default function App() {
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
-            className="text-secondary hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition lg:justify-start"
+            className="text-secondary hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:justify-start"
           >
             {darkMode ? (
-              <Sun className="h-5 w-5 transition-transform duration-300 hover:rotate-45" />
+              <Sun className="h-4 w-4 transition-transform duration-150 ease-out" />
             ) : (
-              <Moon className="h-5 w-5 transition-transform duration-300 hover:-rotate-12" />
+              <Moon className="h-4 w-4 transition-transform duration-150 ease-out" />
             )}
             <span className="hidden lg:inline">{darkMode ? 'Light mode' : 'Dark mode'}</span>
           </button>
           <button
             type="button"
             onClick={handleResetCurrentMode}
-            className="text-muted hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition lg:justify-start"
+            className="text-muted hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:justify-start"
           >
             <RotateCcw className="h-4 w-4" />
             <span className="hidden lg:inline">
@@ -745,10 +830,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('profile')}
-            className="hover:bg-elevated mt-2 flex w-full items-center justify-center gap-2.5 rounded-xl p-2 transition lg:justify-start"
+            className="hover:bg-elevated mt-2 flex w-full items-center justify-center gap-2.5 rounded-xl p-2 transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:justify-start"
           >
             <Avatar member={currentUser} size="xs" ring="ig" />
-            <span className="text-primary hidden truncate text-xs font-bold lg:inline">
+            <span className="text-primary hidden truncate text-xs font-semibold lg:inline">
               {currentUser.username}
             </span>
           </button>
@@ -760,7 +845,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('home')}
-          className="transition active:scale-95"
+          className="rounded-lg transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-95"
         >
           <VouchWordmark markSize={28} />
         </button>
@@ -769,97 +854,106 @@ export default function App() {
           <button
             type="button"
             onClick={() => switchMode(mode === 'demo' ? 'live' : 'demo')}
-            className={`rounded-full px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide transition ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
               mode === 'live'
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                : 'border-hairline bg-elevated text-secondary'
             }`}
           >
-            {mode === 'live' ? '● Live' : 'Demo'}
+            {mode === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+            {mode === 'live' ? 'Live' : 'Demo'}
           </button>
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
             aria-label="Toggle dark mode"
-            className="text-primary rounded-full p-1.5 hover:bg-elevated"
+            className="text-primary hover:bg-elevated rounded-full p-2 transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
           >
-            {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="pb-20 md:pl-[76px] md:pb-10 lg:pl-[232px]">
+      <main className="pb-20 md:pl-[76px] md:pb-12 lg:pl-[232px]">
         <div className="mx-auto flex max-w-[920px] items-start justify-center gap-8 px-0 pt-0 sm:px-4 sm:pt-6">
-          {/* Center Column (Instagram Feed Width) */}
-          <div className="w-full max-w-[540px] space-y-4">
+          {/* Center Column */}
+          <div className="w-full max-w-[540px] space-y-6">
             {activeTab === 'home' && (
-              <>
-                <StoryTray
-                  members={state.members}
-                  receipts={state.receipts}
-                  viewedStoryIds={state.viewedStoryIds}
-                  onOpenStory={openStory}
-                  onStartFocus={() => setActiveTab('focus')}
-                />
+              cloudLoading && state.receipts.length === 0 ? (
+                <FeedSkeleton />
+              ) : (
+                <>
+                  <StoryTray
+                    members={state.members}
+                    receipts={state.receipts}
+                    viewedStoryIds={state.viewedStoryIds}
+                    onOpenStory={openStory}
+                    onStartFocus={() => setActiveTab('focus')}
+                  />
 
-                {state.receipts.length === 0 ? (
-                  <section className="bg-surface border-hairline flex flex-col items-center border-y px-6 py-12 text-center sm:rounded-xl sm:border animate-fade-up">
-                    <VouchLogoMark size={56} />
-                    <h2 className="font-display text-primary mt-4 text-lg font-extrabold">
-                      Your feed is clean & ready
-                    </h2>
-                    <p className="text-secondary mt-1.5 max-w-xs text-xs leading-relaxed">
-                      Finish your first honest focus block and drop a proof receipt — or share{' '}
-                      <span className="font-mono font-bold text-[#0095f6]">
-                        {state.squad.inviteCode}
-                      </span>{' '}
-                      with friends.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('focus')}
-                      className="ig-btn-gradient mt-5 inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-extrabold text-white shadow-sm transition hover:opacity-95 active:scale-95"
-                    >
-                      <Plus className="h-4 w-4 stroke-[3]" />
-                      Start First Focus Block
-                    </button>
-                  </section>
-                ) : (
-                  <div className="space-y-4">
-                    {state.receipts.map((receipt) => {
-                      const author = membersById[receipt.authorId];
-                      if (!author) return null;
-                      return (
-                        <ReceiptCard
-                          key={receipt.id}
-                          receipt={receipt}
-                          author={author}
-                          membersById={membersById}
-                          currentUserId={currentUser.id}
-                          onToggleVouch={handleToggleVouch}
-                          onToggleCap={handleToggleCap}
-                          onToggleBookmark={handleToggleBookmark}
-                          onAddComment={handleAddComment}
-                          onOpenStory={openStory}
-                          onResolveCap={(r) => setResolvingReceipt(r)}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-              </>
+                  {state.receipts.length === 0 ? (
+                    <section className="bg-surface border-hairline flex flex-col items-center border-y px-6 py-12 text-center sm:rounded-2xl sm:border animate-fade-up">
+                      <VouchLogoMark size={52} />
+                      <h2 className="font-display text-primary mt-4 text-lg font-extrabold tracking-[-0.025em]">
+                        Your feed is clean & ready
+                      </h2>
+                      <p className="text-secondary mt-2 max-w-xs text-xs leading-[1.55]">
+                        Finish your first honest focus block and drop a proof receipt — or share{' '}
+                        <span className="text-primary font-mono font-semibold">
+                          {state.squad.inviteCode}
+                        </span>{' '}
+                        with friends.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('focus')}
+                        className="ig-btn-gradient mt-6 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white transition duration-150 ease-out hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98]"
+                      >
+                        <Plus className="h-4 w-4 stroke-[2.75]" />
+                        Start First Focus Block
+                      </button>
+                    </section>
+                  ) : (
+                    <div className="space-y-6">
+                      {state.receipts.map((receipt) => {
+                        const author = membersById[receipt.authorId];
+                        if (!author) return null;
+                        return (
+                          <ReceiptCard
+                            key={receipt.id}
+                            receipt={receipt}
+                            author={author}
+                            membersById={membersById}
+                            currentUserId={currentUser.id}
+                            onToggleVouch={handleToggleVouch}
+                            onToggleCap={handleToggleCap}
+                            onToggleBookmark={handleToggleBookmark}
+                            onAddComment={handleAddComment}
+                            onOpenStory={openStory}
+                            onResolveCap={(r) => setResolvingReceipt(r)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )
             )}
 
             {activeTab === 'leaderboard' && (
-              <LeaderboardView
-                squad={state.squad}
-                entries={leaderboardEntries}
-                onChangeDailyCap={handleChangeDailyCap}
-                onCopyInvite={handleCopyInvite}
-                onOpenStory={openStory}
-                onOpenWrapped={() => setShowWrapped(true)}
-              />
+              cloudLoading && state.members.length <= 1 ? (
+                <LeaderboardSkeleton />
+              ) : (
+                <LeaderboardView
+                  squad={state.squad}
+                  entries={leaderboardEntries}
+                  onChangeDailyCap={handleChangeDailyCap}
+                  onCopyInvite={handleCopyInvite}
+                  onOpenStory={openStory}
+                  onOpenWrapped={() => setShowWrapped(true)}
+                />
+              )
             )}
 
             {activeTab === 'focus' && (
@@ -914,7 +1008,7 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Tab Bar (Instagram Mobile Style) */}
+      {/* Mobile Bottom Tab Bar */}
       <nav className="bg-surface/95 border-hairline fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t backdrop-blur-md md:hidden">
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -925,14 +1019,14 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab(item.key)}
               aria-label={item.label}
-              className={`flex h-full flex-1 items-center justify-center transition active:scale-90 ${
-                isActive ? 'text-primary' : 'text-muted'
+              className={`flex h-full flex-1 items-center justify-center transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-90 ${
+                isActive ? 'text-primary' : 'text-muted hover:text-secondary'
               }`}
             >
               {item.key === 'profile' ? (
                 <Avatar member={currentUser} size="xs" ring={isActive ? 'ig' : 'none'} />
               ) : (
-                <Icon className={`h-6 w-6 ${isActive ? 'stroke-[2.5]' : 'stroke-[1.9]'}`} />
+                <Icon className={`h-5 w-5 ${isActive ? 'stroke-[2.4]' : 'stroke-[1.8]'}`} />
               )}
             </button>
           );
@@ -994,7 +1088,7 @@ export default function App() {
 
       {/* Subtle Toast Notification */}
       {toast && (
-        <div className="animate-toast-in fixed bottom-18 left-1/2 z-50 rounded-full bg-neutral-900 px-4 py-2 text-xs font-bold text-white shadow-xl md:bottom-6 dark:bg-white dark:text-neutral-900">
+        <div className="animate-toast-in fixed bottom-18 left-1/2 z-50 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-50 shadow-lg md:bottom-6 dark:bg-zinc-100 dark:text-zinc-950">
           {toast}
         </div>
       )}

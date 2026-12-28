@@ -22,7 +22,7 @@ const RING_CLASS: Record<RingVariant, string> = {
   live: 'story-ring-live animate-live-pulse',
   ig: 'story-ring-ig',
   verified: 'story-ring-verified',
-  muted: 'bg-neutral-300 dark:bg-neutral-700',
+  muted: 'bg-zinc-200 dark:bg-zinc-800',
   none: 'bg-transparent',
 };
 
@@ -39,10 +39,10 @@ export function Avatar({
   return (
     <div className={`relative inline-flex shrink-0 flex-col items-center ${className}`}>
       <div
-        className={`${dims.outer} ${hasRing ? `${dims.pad} ${RING_CLASS[ring]}` : ''} rounded-full transition-transform duration-150`}
+        className={`${dims.outer} ${hasRing ? `${dims.pad} ${RING_CLASS[ring]}` : ''} rounded-full transition-transform duration-150 ease-out`}
       >
         <div
-          className={`${dims.inner} ${hasRing ? 'ring-2 ring-white dark:ring-[#121212]' : ''} flex items-center justify-center rounded-full font-bold tracking-tight text-white select-none ${dims.text}`}
+          className={`${dims.inner} ${hasRing ? 'ring-2 ring-white dark:ring-[#111113]' : ''} flex items-center justify-center rounded-full font-semibold tracking-[-0.02em] text-white select-none ${dims.text}`}
           style={{ background: member.avatarGradient }}
           aria-label={member.displayName}
         >
@@ -51,7 +51,7 @@ export function Avatar({
       </div>
 
       {showLiveBadge && member.isLive && (
-        <span className="absolute -bottom-1.5 rounded-sm border-2 border-white bg-rose-500 px-1.5 py-[1px] text-[9px] font-extrabold tracking-wider text-white uppercase dark:border-[#121212]">
+        <span className="absolute -bottom-1.5 rounded-sm border-2 border-white bg-rose-500 px-1.5 py-[1px] text-[9px] font-bold tracking-wider text-white uppercase dark:border-[#111113]">
           LIVE
         </span>
       )}

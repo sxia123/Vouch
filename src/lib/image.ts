@@ -15,6 +15,44 @@ export interface CompressedProofImage {
 const DEFAULT_MAX_DIMENSION = 900;
 const DEFAULT_QUALITY = 0.72;
 
+export const MAX_RAW_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+export const ALLOWED_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+] as const;
+
+const ALLOWED_IMAGE_MIME_SET = new Set<string>(ALLOWED_IMAGE_MIME_TYPES);
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+/**
+ * Validates that a photo URL uses only safe schemes: `https://`, local dev
+ * (`http://localhost` / `http://127.0.0.1`), or raster base64 data URLs
+ * (`jpeg`, `png`, `webp`). Blocks SVG data URLs, `javascript:`, and unknown schemes.
+ */
+export function isSafePhotoUrl(url?: string): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function roundKB(bytes: number): number {
   return Math.round((Math.max(0, bytes) / 1024) * 10) / 10;
 }
@@ -97,8 +135,17 @@ export async function compressProofImage(
   file: File,
   options: CompressProofImageOptions = {}
 ): Promise<CompressedProofImage> {
-  if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) {
-    throw new Error('Please choose a valid image file (JPEG, PNG, WebP, etc.).');
+  const mimeType = typeof file?.type === 'string' ? file.type.trim().toLowerCase() : '';
+  if (!file || !ALLOWED_IMAGE_MIME_SET.has(mimeType)) {
+    throw new Error('Please choose a JPEG, PNG, WebP, or HEIC image file (SVG is not supported).');
+  }
+
+  if (typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size <= 0) {
+    throw new Error('Selected image file is empty or invalid.');
+  }
+
+  if (file.size > MAX_RAW_IMAGE_BYTES) {
+    throw new Error('Image is too large (max 15 MB). Please choose a smaller photo.');
   }
 
   const maxDimension =

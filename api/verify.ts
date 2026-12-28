@@ -66,6 +66,155 @@ interface GeminiCandidateResponse {
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
 const GEMINI_TIMEOUT_MS = 8000;
+const MAX_BODY_BYTES = 16 * 1024;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const RATE_LIMIT_SWEEP_THRESHOLD = 1000;
+
+const INPUT_LIMITS = {
+  subject: 80,
+  goal: 240,
+  recap: 1000,
+  quizAnswer: 400,
+} as const;
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+// Best-effort per-instance sliding-window rate limiter.
+const ipRequestLog = new Map<string, number[]>();
+
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
+  const headers = new Headers(SECURITY_HEADERS);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      headers.set(key, value);
+    }
+  }
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function getClientIp(request: Request): string {
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  return realIp ? realIp.slice(0, 64) : 'unknown';
+}
+
+function checkRateLimit(ip: string, now = Date.now()): { allowed: boolean; retryAfterSec: number } {
+  const windowStart = now - RATE_LIMIT_WINDOW_MS;
+
+  if (ipRequestLog.size > RATE_LIMIT_SWEEP_THRESHOLD) {
+    for (const [key, timestamps] of ipRequestLog.entries()) {
+      const fresh = timestamps.filter((ts) => ts > windowStart);
+      if (fresh.length === 0) {
+        ipRequestLog.delete(key);
+      } else {
+        ipRequestLog.set(key, fresh);
+      }
+    }
+  }
+
+  const existing = ipRequestLog.get(ip) ?? [];
+  const recent = existing.filter((ts) => ts > windowStart);
+
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    ipRequestLog.set(ip, recent);
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+
+  recent.push(now);
+  ipRequestLog.set(ip, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function isAllowedOrigin(request: Request): boolean {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) return true;
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(originHeader);
+  } catch {
+    return false;
+  }
+
+  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') {
+    return false;
+  }
+
+  const hostname = originUrl.hostname.toLowerCase();
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1') {
+    return true;
+  }
+
+  try {
+    const requestUrl = new URL(request.url);
+    if (originUrl.origin === requestUrl.origin) {
+      return true;
+    }
+  } catch {
+    // Fall through to forwarded host check.
+  }
+
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const hostHeader = (forwardedHost || request.headers.get('host') || '').trim().toLowerCase();
+  return hostHeader.length > 0 && originUrl.host.toLowerCase() === hostHeader;
+}
+
+async function readBodyWithinLimit(
+  request: Request
+): Promise<{ ok: true; text: string } | { ok: false; status: 400 | 413; error: string }> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      return { ok: false, status: 413, error: 'Request body exceeds 16 KB limit.' };
+    }
+  }
+
+  if (!request.body) {
+    return { ok: true, text: '' };
+  }
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let totalBytes = 0;
+  let text = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_BODY_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore stream cancel errors.
+        }
+        return { ok: false, status: 413, error: 'Request body exceeds 16 KB limit.' };
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return { ok: true, text };
+  } catch {
+    return { ok: false, status: 400, error: 'Unable to read request body.' };
+  }
+}
 
 const QUIZ_BANK: Record<string, Omit<RecallQuizResponse, 'source'>> = {
   'Organic Chem': {
@@ -216,15 +365,17 @@ function isValidVerifyPayload(value: unknown): value is {
 }
 
 async function handleVerifyRecap(body: VerifyRecapRequest): Promise<Response> {
-  const subject = cleanInput(body.subject, 120) || 'General Study';
-  const goal = cleanInput(body.goal, 240) || 'Focused study session';
-  const text = cleanInput(body.recap ?? body.quizAnswer, 1500);
+  const subject = cleanInput(body.subject, INPUT_LIMITS.subject) || 'General Study';
+  const goal = cleanInput(body.goal, INPUT_LIMITS.goal) || 'Focused study session';
+  const recap = cleanInput(body.recap, INPUT_LIMITS.recap);
+  const quizAnswer = cleanInput(body.quizAnswer, INPUT_LIMITS.quizAnswer);
+  const text = recap || quizAnswer;
   const proofType = body.proofType === 'ai_quiz' ? 'ai_quiz' : 'ai_recap';
 
   const heuristic = heuristicVerifyRecap(text);
   // Skip remote API call for trivially empty/generic inputs to save quota and latency.
   if (text.length < 18 || !getGeminiApiKey()) {
-    return Response.json(heuristic, { status: 200 });
+    return jsonResponse(heuristic, 200);
   }
 
   const prompt = [
@@ -244,17 +395,17 @@ async function handleVerifyRecap(body: VerifyRecapRequest): Promise<Response> {
 
   const raw = await callGeminiJson(prompt, 0.2, 220);
   if (!isValidVerifyPayload(raw)) {
-    return Response.json(heuristic, { status: 200 });
+    return jsonResponse(heuristic, 200);
   }
 
-  return Response.json(
+  return jsonResponse(
     {
       verified: raw.verified,
       confidence: Number(clamp(raw.confidence, 0, 1).toFixed(2)),
       feedback: raw.feedback.trim().slice(0, 220),
       source: 'gemini',
     } satisfies VerifyRecapResponse,
-    { status: 200 }
+    200
   );
 }
 
@@ -305,12 +456,12 @@ function isValidQuizPayload(value: unknown): value is {
 }
 
 async function handleGenerateQuiz(body: GenerateQuizRequest): Promise<Response> {
-  const subject = cleanInput(body.subject, 120) || 'General Study';
-  const goal = cleanInput(body.goal, 240);
+  const subject = cleanInput(body.subject, INPUT_LIMITS.subject) || 'General Study';
+  const goal = cleanInput(body.goal, INPUT_LIMITS.goal);
   const fallback = heuristicGenerateQuiz(subject);
 
   if (!getGeminiApiKey()) {
-    return Response.json(fallback, { status: 200 });
+    return jsonResponse(fallback, 200);
   }
 
   const prompt = [
@@ -326,10 +477,10 @@ async function handleGenerateQuiz(body: GenerateQuizRequest): Promise<Response> 
 
   const raw = await callGeminiJson(prompt, 0.5, 360);
   if (!isValidQuizPayload(raw)) {
-    return Response.json(fallback, { status: 200 });
+    return jsonResponse(fallback, 200);
   }
 
-  return Response.json(
+  return jsonResponse(
     {
       question: raw.question.trim().slice(0, 260),
       options: raw.options.map((opt) => opt.trim().slice(0, 120)),
@@ -337,7 +488,7 @@ async function handleGenerateQuiz(body: GenerateQuizRequest): Promise<Response> 
       explanation: raw.explanation.trim().slice(0, 260),
       source: 'gemini',
     } satisfies RecallQuizResponse,
-    { status: 200 }
+    200
   );
 }
 
@@ -382,12 +533,12 @@ function isValidShrinkPayload(value: unknown): value is { firstStep: string } {
 }
 
 async function handleShrinkTask(body: ShrinkTaskRequest): Promise<Response> {
-  const subject = cleanInput(body.subject, 120);
-  const goal = cleanInput(body.goal, 240);
+  const subject = cleanInput(body.subject, INPUT_LIMITS.subject);
+  const goal = cleanInput(body.goal, INPUT_LIMITS.goal);
   const fallback = heuristicShrinkTask(goal);
 
   if (!goal || !getGeminiApiKey()) {
-    return Response.json(fallback, { status: 200 });
+    return jsonResponse(fallback, 200);
   }
 
   const prompt = [
@@ -403,43 +554,69 @@ async function handleShrinkTask(body: ShrinkTaskRequest): Promise<Response> {
 
   const raw = await callGeminiJson(prompt, 0.4, 160);
   if (!isValidShrinkPayload(raw)) {
-    return Response.json(fallback, { status: 200 });
+    return jsonResponse(fallback, 200);
   }
 
-  return Response.json(
+  return jsonResponse(
     {
       firstStep: raw.firstStep.trim().slice(0, 200),
       source: 'gemini',
     } satisfies ShrinkTaskResponse,
-    { status: 200 }
+    200
   );
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (request.method !== 'POST') {
+    return jsonResponse(
+      { error: 'Method not allowed. Use POST.' },
+      405,
+      { Allow: 'POST' }
+    );
+  }
+
+  if (!isAllowedOrigin(request)) {
+    return jsonResponse({ error: 'Cross-origin request denied.' }, 403);
+  }
+
+  const rate = checkRateLimit(getClientIp(request));
+  if (!rate.allowed) {
+    return jsonResponse(
+      { error: 'Rate limit exceeded. Please wait before retrying.' },
+      429,
+      { 'Retry-After': String(rate.retryAfterSec) }
+    );
+  }
+
+  const readResult = await readBodyWithinLimit(request);
+  if (!readResult.ok) {
+    return jsonResponse({ error: readResult.error }, readResult.status);
+  }
+
   let body: unknown;
   try {
-    body = await request.json();
+    body = JSON.parse(readResult.text);
   } catch {
-    return Response.json(
+    return jsonResponse(
       {
         verified: false,
         confidence: 0,
         feedback: 'Invalid request body. Fallback to Honor Only (0.5x).',
         source: 'heuristic',
       } satisfies VerifyRecapResponse,
-      { status: 400 }
+      400
     );
   }
 
-  if (typeof body !== 'object' || body === null) {
-    return Response.json(
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return jsonResponse(
       {
         verified: false,
         confidence: 0,
         feedback: 'Invalid request payload. Fallback to Honor Only (0.5x).',
         source: 'heuristic',
       } satisfies VerifyRecapResponse,
-      { status: 400 }
+      400
     );
   }
 
@@ -454,9 +631,6 @@ export async function POST(request: Request): Promise<Response> {
     case 'shrink_task':
       return handleShrinkTask(payload as ShrinkTaskRequest);
     default:
-      return Response.json(
-        { error: 'Unsupported verification mode.' },
-        { status: 400 }
-      );
+      return jsonResponse({ error: 'Unsupported verification mode.' }, 400);
   }
 }

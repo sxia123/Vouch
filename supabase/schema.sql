@@ -29,7 +29,7 @@ create table if not exists public.profiles (
   avatar_gradient text not null default 'linear-gradient(135deg, #f97316, #ec4899 55%, #8b5cf6)',
   avatar_url text,
   major text not null default '' check (char_length(major) <= 80),
-  bio text not null default '' check (char_length(bio) <= 200),
+  bio text not null default '' check (char_length(bio) <= 240),
   baseline_minutes_per_day integer not null default 90 check (baseline_minutes_per_day between 0 and 720),
   streak_days integer not null default 0 check (streak_days >= 0),
   is_live boolean not null default false,
@@ -41,7 +41,7 @@ create table if not exists public.profiles (
 
 create table if not exists public.squads (
   id uuid primary key default gen_random_uuid(),
-  name text not null check (char_length(trim(name)) between 1 and 80),
+  name text not null check (char_length(trim(name)) between 1 and 60),
   invite_code text not null unique check (char_length(trim(invite_code)) between 4 and 24),
   created_by uuid references public.profiles (id) on delete set null,
   max_members integer not null default 12 check (max_members between 2 and 12),
@@ -64,12 +64,12 @@ create table if not exists public.focus_sessions (
   user_id uuid not null references public.profiles (id) on delete cascade,
   squad_id uuid not null references public.squads (id) on delete cascade,
   subject text not null check (char_length(trim(subject)) between 1 and 80),
-  goal_text text not null default '' check (char_length(goal_text) <= 280),
+  goal_text text not null default '' check (char_length(goal_text) <= 240),
   status text not null default 'completed' check (status in ('active', 'paused', 'completed', 'abandoned')),
   started_at timestamptz not null default now(),
   last_heartbeat_at timestamptz not null default now(),
   ended_at timestamptz,
-  active_minutes integer not null default 0 check (active_minutes between 0 and 1440),
+  active_minutes integer not null default 0 check (active_minutes between 0 and 720),
   billable_minutes integer not null default 0 check (billable_minutes between 0 and 480),
   was_capped boolean not null default false,
   base_pts integer not null default 0 check (base_pts >= 0),
@@ -82,15 +82,26 @@ create table if not exists public.focus_sessions (
   visual jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint billable_le_active check (billable_minutes <= active_minutes)
+  constraint billable_le_active check (billable_minutes <= active_minutes),
+  constraint ended_at_not_before_started check (ended_at is null or ended_at >= started_at)
 );
 
 create table if not exists public.proofs (
   id uuid primary key default gen_random_uuid(),
   session_id uuid not null unique references public.focus_sessions (id) on delete cascade,
   proof_type text not null check (proof_type in ('photo', 'ai_recap', 'ai_quiz', 'honor_only')),
-  recap_text text not null default '' check (char_length(recap_text) <= 2000),
-  photo_path text check (photo_path is null or char_length(photo_path) <= 512),
+  recap_text text not null default '' check (char_length(recap_text) <= 1000),
+  photo_path text check (
+    photo_path is null
+    or (
+      char_length(photo_path) between 3 and 512
+      and photo_path !~ '\.\.'
+      and photo_path !~ '^[\\/]'
+      and photo_path !~ '\\'
+      and photo_path !~* '^(https?|data|javascript|blob|file):'
+      and photo_path ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[A-Za-z0-9._-]+$'
+    )
+  ),
   quiz_payload jsonb,
   ai_verified boolean not null default false,
   ai_feedback text not null default '' check (char_length(ai_feedback) <= 500),
@@ -180,6 +191,121 @@ drop trigger if exists trg_enforce_squad_max_members on public.squad_members;
 create trigger trg_enforce_squad_max_members
   before insert on public.squad_members
   for each row execute function public.enforce_squad_max_members();
+
+-- Guard squad_members updates against self-promotion to owner/admin
+create or replace function public.guard_squad_member_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_created_by uuid;
+begin
+  -- Never allow re-pointing membership rows across squads or users
+  if new.squad_id <> old.squad_id or new.user_id <> old.user_id then
+    raise exception 'Cannot reassign squad membership identity'
+      using errcode = '42501';
+  end if;
+
+  if new.role <> old.role then
+    if not public.is_squad_admin(old.squad_id) then
+      raise exception 'Only squad admins can change member roles'
+        using errcode = '42501';
+    end if;
+
+    select s.created_by into v_created_by
+    from public.squads s
+    where s.id = old.squad_id;
+
+    if (new.role = 'owner' or old.role = 'owner') and v_created_by is distinct from auth.uid() then
+      raise exception 'Only the squad creator can assign or revoke owner role'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_squad_member_update on public.squad_members;
+create trigger trg_guard_squad_member_update
+  before update on public.squad_members
+  for each row execute function public.guard_squad_member_update();
+
+-- Prevent score forging, cap bypass, and future-dated sessions
+create or replace function public.validate_focus_session_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_daily_cap integer;
+  v_max_awarded integer;
+begin
+  select s.daily_cap_minutes
+    into v_daily_cap
+  from public.squads s
+  where s.id = new.squad_id;
+
+  if v_daily_cap is null then
+    raise exception 'Squad % does not exist', new.squad_id
+      using errcode = '23503';
+  end if;
+
+  if new.active_minutes < 0 or new.active_minutes > 720 then
+    raise exception 'active_minutes must be between 0 and 720'
+      using errcode = '22023';
+  end if;
+
+  if new.billable_minutes < 0
+     or new.billable_minutes > new.active_minutes
+     or new.billable_minutes > v_daily_cap then
+    raise exception 'billable_minutes (%) exceeds active_minutes (%) or squad daily cap (%)',
+      new.billable_minutes, new.active_minutes, v_daily_cap
+      using errcode = '22023';
+  end if;
+
+  if new.verification_multiplier < 0 or new.verification_multiplier > 1 then
+    raise exception 'verification_multiplier must be between 0 and 1'
+      using errcode = '22023';
+  end if;
+
+  if new.ended_at is not null and new.ended_at > now() + interval '5 minutes' then
+    raise exception 'ended_at cannot be more than 5 minutes in the future'
+      using errcode = '22023';
+  end if;
+
+  if new.started_at > now() + interval '5 minutes' then
+    raise exception 'started_at cannot be more than 5 minutes in the future'
+      using errcode = '22023';
+  end if;
+
+  if new.ended_at is not null and new.ended_at < new.started_at then
+    raise exception 'ended_at cannot be earlier than started_at'
+      using errcode = '22023';
+  end if;
+
+  v_max_awarded := ceil(new.billable_minutes * 1.1)::integer + 60;
+  if new.awarded_pts < 0 or new.awarded_pts > v_max_awarded then
+    raise exception 'awarded_pts (%) exceeds maximum allowed (%)', new.awarded_pts, v_max_awarded
+      using errcode = '22023';
+  end if;
+
+  if new.base_pts > new.billable_minutes then
+    raise exception 'base_pts (%) cannot exceed billable_minutes (%)', new.base_pts, new.billable_minutes
+      using errcode = '22023';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_validate_focus_session_integrity on public.focus_sessions;
+create trigger trg_validate_focus_session_integrity
+  before insert or update on public.focus_sessions
+  for each row execute function public.validate_focus_session_integrity();
 
 create or replace function public.handle_new_user()
 returns trigger
@@ -485,6 +611,88 @@ grant execute on function public.create_squad_with_owner(text, text, integer, in
 revoke execute on function public.join_squad_by_code(text) from public, anon;
 grant execute on function public.join_squad_by_code(text) to authenticated;
 
+-- Atomic Cap? resolution RPC: allows session owner to clear Cap? checks on their
+-- own receipt without loosening general reactions DELETE RLS.
+create or replace function public.resolve_session_cap(
+  p_session_id uuid,
+  p_note text default '',
+  p_photo_path text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_squad_id uuid;
+  v_note text := left(trim(coalesce(p_note, '')), 500);
+  v_feedback text;
+  v_comment_id uuid;
+  v_comment_created_at timestamptz;
+begin
+  if v_user_id is null then
+    raise exception 'Authentication required' using errcode = '42501';
+  end if;
+
+  select fs.squad_id
+    into v_squad_id
+  from public.focus_sessions fs
+  where fs.id = p_session_id
+    and fs.user_id = v_user_id;
+
+  if v_squad_id is null then
+    raise exception 'Only the session owner can resolve a Cap? check' using errcode = '42501';
+  end if;
+
+  if p_photo_path is not null then
+    if p_photo_path !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[A-Za-z0-9._-]+$'
+       or p_photo_path ~ '\.\.'
+       or left(p_photo_path, char_length(v_squad_id::text || '/' || v_user_id::text || '/'))
+          <> (v_squad_id::text || '/' || v_user_id::text || '/') then
+      raise exception 'Invalid proof photo path' using errcode = '22023';
+    end if;
+  end if;
+
+  v_feedback := case
+    when char_length(v_note) > 0 then 'Cap? resolved: ' || left(v_note, 460)
+    else 'Cap? resolved with extra proof.'
+  end;
+
+  update public.proofs
+  set
+    ai_verified = true,
+    ai_feedback = left(v_feedback, 500),
+    photo_path = coalesce(p_photo_path, photo_path),
+    proof_type = case when p_photo_path is not null then 'photo' else proof_type end
+  where session_id = p_session_id;
+
+  update public.focus_sessions
+  set verification_multiplier = 1.00
+  where id = p_session_id
+    and user_id = v_user_id;
+
+  delete from public.reactions
+  where session_id = p_session_id
+    and kind = 'cap';
+
+  if char_length(v_note) > 0 then
+    insert into public.comments (session_id, author_id, text)
+    values (p_session_id, v_user_id, v_note)
+    returning id, created_at into v_comment_id, v_comment_created_at;
+  end if;
+
+  return jsonb_build_object(
+    'resolved', true,
+    'comment_id', v_comment_id,
+    'comment_created_at', v_comment_created_at
+  );
+end;
+$$;
+
+revoke execute on function public.resolve_session_cap(uuid, text, text) from public, anon;
+grant execute on function public.resolve_session_cap(uuid, text, text) to authenticated;
+
 -- ---------------------------------------------------------------------------
 -- Enable Row Level Security on all tables
 -- ---------------------------------------------------------------------------
@@ -556,11 +764,16 @@ create policy squad_members_insert_owner on public.squad_members
     )
   );
 
+drop policy if exists squad_members_update_admin on public.squad_members;
+create policy squad_members_update_admin on public.squad_members
+  for update using (public.is_squad_admin(squad_id))
+  with check (public.is_squad_admin(squad_id));
+
 drop policy if exists squad_members_delete_self_or_admin on public.squad_members;
 create policy squad_members_delete_self_or_admin on public.squad_members
   for delete using (
     user_id = auth.uid()
-    or public.is_squad_admin(squad_id)
+    or (public.is_squad_admin(squad_id) and role <> 'owner')
   );
 
 -- FOCUS_SESSIONS: scoped strictly to squad members

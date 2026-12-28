@@ -12,6 +12,9 @@ interface ActivityViewProps {
   onJumpToFeed: () => void;
 }
 
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50';
+
 export function ActivityView({
   activities,
   membersById,
@@ -38,9 +41,9 @@ export function ActivityView({
       case 'cap':
         return <Flag className="h-4 w-4 text-amber-500" />;
       case 'comment':
-        return <MessageCircle className="h-4 w-4 text-[#0095f6]" />;
+        return <MessageCircle className="text-secondary h-4 w-4" />;
       case 'join':
-        return <UserPlus className="h-4 w-4 text-violet-500" />;
+        return <UserPlus className="text-secondary h-4 w-4" />;
       default:
         return <Sparkles className="h-4 w-4 text-emerald-500" />;
     }
@@ -48,11 +51,13 @@ export function ActivityView({
 
   const renderGroup = (title: string, items: ActivityItem[]) => (
     <div className="space-y-1">
-      <h3 className="text-primary px-4 pt-3 pb-1 text-xs font-extrabold uppercase tracking-wider">
+      <h3 className="text-secondary px-4 pt-4 pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] sm:px-6">
         {title}
       </h3>
       {items.length === 0 ? (
-        <p className="text-muted px-4 py-3 text-xs">No activity yet — start a focus block to kick things off.</p>
+        <div className="text-muted px-4 py-6 text-center text-xs leading-[1.55] sm:px-6">
+          No activity yet — start a focus block to kick things off.
+        </div>
       ) : (
         items.map((item) => {
           const actor = membersById[item.actorId];
@@ -62,13 +67,13 @@ export function ActivityView({
               key={item.id}
               type="button"
               onClick={onJumpToFeed}
-              className="hover:bg-elevated flex w-full items-center gap-3 px-4 py-2.5 text-left transition"
+              className={`hover:bg-elevated flex w-full items-center gap-4 px-4 py-3 text-left transition duration-150 ease-out sm:px-6 ${FOCUS_RING}`}
             >
               <Avatar member={actor} size="sm" ring={actor.isLive ? 'live' : 'none'} />
-              <p className="text-primary flex-1 text-xs leading-snug">
-                <span className="mr-1 font-bold">{actor.username}</span>
-                {item.text}
-                <span className="text-muted ml-1.5">{item.timeLabel}</span>
+              <p className="text-primary flex-1 text-xs leading-[1.55]">
+                <span className="mr-1 font-semibold">{actor.username}</span>
+                <span className="text-secondary">{item.text}</span>
+                <span className="text-muted ml-2 tabular-nums">{item.timeLabel}</span>
               </p>
               <span className="shrink-0">{renderIcon(item.type)}</span>
             </button>
@@ -79,30 +84,33 @@ export function ActivityView({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6 pb-8">
       {/* Invite Slot Card */}
-      <section className="bg-surface border-hairline flex items-center justify-between gap-3 border-b p-4 sm:rounded-xl sm:border">
-        <div>
-          <p className="text-primary text-sm font-bold">
-            Invite friends ({memberCount}/{squad.maxMembers} slots filled)
-          </p>
-          <p className="text-secondary text-xs">
-            Small squads keep accountability friendly & honest.
+      <section className="bg-surface border-hairline flex flex-wrap items-center justify-between gap-4 border-b p-6 sm:rounded-2xl sm:border">
+        <div className="space-y-1">
+          <h2 className="font-display text-primary text-base font-bold tracking-[-0.025em]">
+            Invite friends{' '}
+            <span className="text-muted font-medium tabular-nums">
+              ({memberCount}/{squad.maxMembers})
+            </span>
+          </h2>
+          <p className="text-secondary text-xs leading-[1.55]">
+            Small squads keep accountability friendly &amp; honest.
           </p>
         </div>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#0095f6] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1877f2]"
+          className={`inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#0095f6] px-4 py-2 text-xs font-semibold text-white transition duration-150 ease-out hover:bg-[#1877f2] active:scale-[0.98] ${FOCUS_RING}`}
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          {copied ? 'Copied' : squad.inviteCode}
+          <span className="font-mono tabular-nums">{copied ? 'Copied' : squad.inviteCode}</span>
         </button>
       </section>
 
-      <section className="bg-surface border-hairline border-y pb-3 sm:rounded-xl sm:border">
+      <section className="bg-surface border-hairline overflow-hidden border-y pb-4 sm:rounded-2xl sm:border">
         {renderGroup('Today', today)}
-        <div className="border-subtle my-2 border-t" />
+        <div className="border-subtle mx-4 my-2 border-t sm:mx-6" />
         {renderGroup('This Week', week)}
       </section>
     </div>
