@@ -694,6 +694,30 @@ revoke execute on function public.resolve_session_cap(uuid, text, text) from pub
 grant execute on function public.resolve_session_cap(uuid, text, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- Explicit Least-Privilege Grants (required for PostgREST + RLS enforcement)
+-- ---------------------------------------------------------------------------
+
+grant usage on schema public to authenticated;
+
+grant select, insert, update on table public.profiles to authenticated;
+grant select, insert, update, delete on table public.squads to authenticated;
+grant select, insert, update, delete on table public.squad_members to authenticated;
+grant select, insert, update, delete on table public.focus_sessions to authenticated;
+grant select, insert, update, delete on table public.proofs to authenticated;
+grant select, insert, delete on table public.reactions to authenticated;
+grant select, insert, delete on table public.comments to authenticated;
+grant select on table public.weekly_stats to authenticated;
+
+revoke all on table public.profiles from anon;
+revoke all on table public.squads from anon;
+revoke all on table public.squad_members from anon;
+revoke all on table public.focus_sessions from anon;
+revoke all on table public.proofs from anon;
+revoke all on table public.reactions from anon;
+revoke all on table public.comments from anon;
+revoke all on table public.weekly_stats from anon;
+
+-- ---------------------------------------------------------------------------
 -- Enable Row Level Security on all tables
 -- ---------------------------------------------------------------------------
 
