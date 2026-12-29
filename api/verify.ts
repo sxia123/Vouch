@@ -67,7 +67,10 @@ interface GeminiCandidateResponse {
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const SAFE_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
-const GEMINI_TIMEOUT_MS = 8000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 6500;
+const GEMINI_TOTAL_BUDGET_MS = 13500;
+const GEMINI_RETRY_MIN_BUDGET_MS = 2000;
+const GEMINI_RETRY_DELAY_MS = 150;
 const MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
@@ -331,7 +334,8 @@ async function callGeminiJson(
   prompt: string,
   temperature: number,
   maxOutputTokens: number,
-  responseSchema?: Record<string, unknown>
+  responseSchema?: Record<string, unknown>,
+  validate?: (value: unknown) => boolean
 ): Promise<unknown | null> {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -340,64 +344,100 @@ async function callGeminiJson(
   }
 
   const endpoint = getGeminiEndpoint();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-
-  try {
-    const generationConfig: Record<string, unknown> = {
-      responseMimeType: 'application/json',
-      temperature,
-      maxOutputTokens,
-    };
-    if (responseSchema) {
-      generationConfig.responseSchema = responseSchema;
-    }
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: prompt }],
-          },
-        ],
-        generationConfig,
-      }),
-    });
-
-    if (!response.ok) {
-      console.warn(
-        `[verify] Gemini request failed (${response.status}) for ${endpoint}; using heuristic fallback.`
-      );
-      return null;
-    }
-
-    const data = (await response.json()) as GeminiCandidateResponse;
-    const parts = data.candidates?.[0]?.content?.parts ?? [];
-    const text = parts
-      .filter((part) => !part.thought && typeof part.text === 'string')
-      .map((part) => part.text)
-      .join('')
-      .trim();
-    if (!text) {
-      console.warn('[verify] Gemini returned empty content; using heuristic fallback.');
-      return null;
-    }
-
-    return parseJsonText(text);
-  } catch (err) {
-    const reason = err instanceof Error ? err.name : 'unknown_error';
-    console.warn(`[verify] Gemini call error (${reason}); using heuristic fallback.`);
-    return null;
-  } finally {
-    clearTimeout(timeoutId);
+  const startedAt = Date.now();
+  const generationConfig: Record<string, unknown> = {
+    responseMimeType: 'application/json',
+    temperature,
+    maxOutputTokens,
+  };
+  if (responseSchema) {
+    generationConfig.responseSchema = responseSchema;
   }
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: prompt }],
+      },
+    ],
+    generationConfig,
+  });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const remainingMs = GEMINI_TOTAL_BUDGET_MS - (Date.now() - startedAt);
+    if (remainingMs <= 0) break;
+
+    const attemptTimeoutMs = Math.min(GEMINI_ATTEMPT_TIMEOUT_MS, remainingMs);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), attemptTimeoutMs);
+    let retryable = false;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: requestBody,
+      });
+
+      if (!response.ok) {
+        retryable = response.status === 429 || response.status >= 500;
+        console.warn(
+          `[verify] Gemini request failed (${response.status}) for ${endpoint}; ${
+            retryable && attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+          }`
+        );
+      } else {
+        const data = (await response.json()) as GeminiCandidateResponse;
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        const text = parts
+          .filter((part) => !part.thought && typeof part.text === 'string')
+          .map((part) => part.text)
+          .join('')
+          .trim();
+        if (!text) {
+          retryable = true;
+          console.warn(
+            `[verify] Gemini returned empty content; ${
+              attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+            }`
+          );
+        } else {
+          const parsed = parseJsonText(text);
+          if (validate && !validate(parsed)) {
+            retryable = true;
+            console.warn(
+              `[verify] Gemini returned invalid payload; ${
+                attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+              }`
+            );
+          } else {
+            return parsed;
+          }
+        }
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.name : 'unknown_error';
+      retryable = true;
+      console.warn(
+        `[verify] Gemini call error (${reason}); ${
+          attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+        }`
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!retryable || attempt === 1) break;
+    const budgetAfterFail = GEMINI_TOTAL_BUDGET_MS - (Date.now() - startedAt);
+    if (budgetAfterFail < GEMINI_RETRY_MIN_BUDGET_MS) break;
+    await new Promise((resolve) => setTimeout(resolve, GEMINI_RETRY_DELAY_MS));
+  }
+
+  return null;
 }
 
 function heuristicVerifyRecap(text: string): VerifyRecapResponse {
@@ -472,15 +512,21 @@ async function handleVerifyRecap(body: VerifyRecapRequest): Promise<Response> {
     `Student Submission: ${JSON.stringify(text)}`,
   ].join('\n');
 
-  const raw = await callGeminiJson(prompt, 0.2, 512, {
-    type: 'OBJECT',
-    properties: {
-      verified: { type: 'BOOLEAN' },
-      confidence: { type: 'NUMBER' },
-      feedback: { type: 'STRING' },
+  const raw = await callGeminiJson(
+    prompt,
+    0.2,
+    512,
+    {
+      type: 'OBJECT',
+      properties: {
+        verified: { type: 'BOOLEAN' },
+        confidence: { type: 'NUMBER' },
+        feedback: { type: 'STRING' },
+      },
+      required: ['verified', 'confidence', 'feedback'],
     },
-    required: ['verified', 'confidence', 'feedback'],
-  });
+    isValidVerifyPayload
+  );
   if (!isValidVerifyPayload(raw)) {
     return jsonResponse(heuristic, 200);
   }
@@ -566,19 +612,25 @@ async function handleGenerateQuiz(body: GenerateQuizRequest): Promise<Response> 
     goal ? `Session Goal: ${JSON.stringify(goal)}` : 'Session Goal: General review',
   ].join('\n');
 
-  const raw = await callGeminiJson(prompt, 0.5, 768, {
-    type: 'OBJECT',
-    properties: {
-      question: { type: 'STRING' },
-      options: {
-        type: 'ARRAY',
-        items: { type: 'STRING' },
+  const raw = await callGeminiJson(
+    prompt,
+    0.5,
+    768,
+    {
+      type: 'OBJECT',
+      properties: {
+        question: { type: 'STRING' },
+        options: {
+          type: 'ARRAY',
+          items: { type: 'STRING' },
+        },
+        correctIndex: { type: 'INTEGER' },
+        explanation: { type: 'STRING' },
       },
-      correctIndex: { type: 'INTEGER' },
-      explanation: { type: 'STRING' },
+      required: ['question', 'options', 'correctIndex', 'explanation'],
     },
-    required: ['question', 'options', 'correctIndex', 'explanation'],
-  });
+    isValidQuizPayload
+  );
   if (!isValidQuizPayload(raw)) {
     return jsonResponse(fallback, 200);
   }
@@ -651,13 +703,19 @@ async function handleShrinkTask(body: ShrinkTaskRequest): Promise<Response> {
     `Task: ${JSON.stringify(goal)}`,
   ].join('\n');
 
-  const raw = await callGeminiJson(prompt, 0.4, 384, {
-    type: 'OBJECT',
-    properties: {
-      firstStep: { type: 'STRING' },
+  const raw = await callGeminiJson(
+    prompt,
+    0.4,
+    384,
+    {
+      type: 'OBJECT',
+      properties: {
+        firstStep: { type: 'STRING' },
+      },
+      required: ['firstStep'],
     },
-    required: ['firstStep'],
-  });
+    isValidShrinkPayload
+  );
   if (!isValidShrinkPayload(raw)) {
     return jsonResponse(fallback, 200);
   }

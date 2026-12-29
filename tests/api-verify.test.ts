@@ -245,4 +245,204 @@ describe('POST /api/verify', () => {
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
   });
+
+  it('retries once on transient Gemini 503 before falling back to heuristic', async () => {
+    const originalKey = process.env.GEMINI_API_KEY;
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+
+    process.env.GEMINI_API_KEY = 'test-key';
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response('temporary outage', { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      verified: false,
+                      confidence: 0.99,
+                      feedback: 'Please connect this back to your study goal.',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      const res = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          {
+            mode: 'verify_recap',
+            subject: 'Econ 201',
+            recap: 'My favorite cologne lasts eight hours and smells like pineapple and birch.',
+          },
+          { headers: { 'x-forwarded-for': '198.51.100.55' } }
+        )
+      );
+      assert.equal(res.status, 200);
+      assert.equal(calls, 2);
+      const json = (await res.json()) as { verified: boolean; source: string; feedback: string };
+      assert.equal(json.verified, false);
+      assert.equal(json.source, 'gemini');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = originalKey;
+      }
+    }
+  });
+
+  it('retries generate_quiz once on HTTP 500 or invalid payload and recovers with Gemini', async () => {
+    const originalKey = process.env.GEMINI_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'test-key';
+
+    const validQuiz = {
+      question: 'Which GDP component includes new factory equipment?',
+      options: ['Consumption', 'Investment', 'Government', 'Net exports'],
+      correctIndex: 1,
+      explanation: 'Investment covers business capital goods.',
+    };
+
+    try {
+      // Case 1: 500 then valid quiz
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Response('server error', { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(validQuiz) }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      };
+      const res500 = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          { mode: 'generate_quiz', subject: 'Econ 201', goal: 'GDP components worksheet' },
+          { headers: { 'x-forwarded-for': '198.51.100.56' } }
+        )
+      );
+      assert.equal(res500.status, 200);
+      assert.equal(calls, 2);
+      const json500 = (await res500.json()) as { source: string; question: string };
+      assert.equal(json500.source, 'gemini');
+      assert.equal(json500.question, validQuiz.question);
+
+      // Case 2: invalid quiz payload (duplicate options) then valid quiz
+      calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        const payload =
+          calls === 1
+            ? { ...validQuiz, options: ['Investment', 'investment ', 'Consumption', 'Net exports'] }
+            : validQuiz;
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      };
+      const resInvalid = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          { mode: 'generate_quiz', subject: 'Econ 201', goal: 'GDP components worksheet' },
+          { headers: { 'x-forwarded-for': '198.51.100.57' } }
+        )
+      );
+      assert.equal(resInvalid.status, 200);
+      assert.equal(calls, 2);
+      const jsonInvalid = (await resInvalid.json()) as { source: string; question: string };
+      assert.equal(jsonInvalid.source, 'gemini');
+      assert.equal(jsonInvalid.question, validQuiz.question);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = originalKey;
+      }
+    }
+  });
+
+  it('falls back cleanly when both generate_quiz attempts fail and skips retry on 403 or missing key', async () => {
+    const originalKey = process.env.GEMINI_API_KEY;
+    const originalFetch = globalThis.fetch;
+
+    try {
+      // Missing API key -> never calls fetch
+      delete process.env.GEMINI_API_KEY;
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        throw new Error('fetch should not be called');
+      };
+      const resNoKey = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          { mode: 'generate_quiz', subject: 'Physics Lab', goal: 'Projectile motion problems' },
+          { headers: { 'x-forwarded-for': '198.51.100.58' } }
+        )
+      );
+      assert.equal(resNoKey.status, 200);
+      assert.equal(calls, 0);
+      assert.equal(((await resNoKey.json()) as { source: string }).source, 'heuristic');
+
+      // 403 auth/config error -> no retry (1 call)
+      process.env.GEMINI_API_KEY = 'bad-key';
+      calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return new Response('forbidden', { status: 403 });
+      };
+      const res403 = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          { mode: 'generate_quiz', subject: 'Physics Lab', goal: 'Projectile motion problems' },
+          { headers: { 'x-forwarded-for': '198.51.100.59' } }
+        )
+      );
+      assert.equal(res403.status, 200);
+      assert.equal(calls, 1);
+      assert.equal(((await res403.json()) as { source: string }).source, 'heuristic');
+
+      // Two 502 failures -> 2 calls, heuristic fallback
+      calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return new Response('bad gateway', { status: 502 });
+      };
+      const resBothFail = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          { mode: 'generate_quiz', subject: 'Physics Lab', goal: 'Projectile motion problems' },
+          { headers: { 'x-forwarded-for': '198.51.100.60' } }
+        )
+      );
+      assert.equal(resBothFail.status, 200);
+      assert.equal(calls, 2);
+      assert.equal(((await resBothFail.json()) as { source: string }).source, 'heuristic');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = originalKey;
+      }
+    }
+  });
 });

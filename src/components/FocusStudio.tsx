@@ -22,6 +22,7 @@ import {
   formatMinutes,
   formatTimer,
   IGNITION_BONUS_PTS,
+  IGNITION_MIN_MINUTES,
 } from '../lib/scoring';
 import { getRecallQuiz, verifyRecapLocally } from '../lib/verify';
 import {
@@ -273,9 +274,13 @@ export function FocusStudio({
   const needsHeartbeat = step === 'timer' && elapsedSeconds - heartbeatConfirmedAt >= 1500;
 
   const remainingCap = Math.max(0, squad.dailyCapMinutes - currentUser.todayRawMinutes);
+  const trimmedRecap = recapText.trim();
+  const hasRemoteRecapCheck = Boolean(recapRemote && recapRemote.text === trimmedRecap);
+  const recapPendingRemote =
+    proofType === 'ai_recap' && trimmedRecap.length >= 18 && !hasRemoteRecapCheck;
   const localRecapCheck = verifyRecapLocally(recapText);
   const activeRecapCheck: RemoteVerificationResult =
-    recapRemote && recapRemote.text === recapText.trim()
+    recapRemote && hasRemoteRecapCheck
       ? recapRemote.result
       : { ...localRecapCheck, source: 'local' };
   const quizPassed = selectedQuizIdx === quiz.correctIndex;
@@ -283,7 +288,7 @@ export function FocusStudio({
   const canVerify =
     proofType === 'honor_only' ||
     (proofType === 'photo' && Boolean(activePhotoUrl)) ||
-    (proofType === 'ai_recap' && activeRecapCheck.verified) ||
+    (proofType === 'ai_recap' && hasRemoteRecapCheck && activeRecapCheck.verified) ||
     (proofType === 'ai_quiz' && quizPassed);
 
   const previewProofType: ProofType = canVerify ? proofType : 'honor_only';
@@ -503,18 +508,23 @@ export function FocusStudio({
 
     try {
       let resolvedRecapCheck = activeRecapCheck;
-      if (
-        proofType === 'ai_recap' &&
-        recapText.trim().length >= 18 &&
-        (!recapRemote || recapRemote.text !== recapText.trim())
-      ) {
+      if (recapPendingRemote) {
         resolvedRecapCheck = await handleVerifyRecap();
+        if (!mountedRef.current) return;
+        if (!resolvedRecapCheck.verified) {
+          onToast?.(
+            'AI could not verify this recap — edit to try again or share as Honor (0.5×).'
+          );
+          return;
+        }
       }
 
       const effectiveCanVerify =
         proofType === 'honor_only' ||
         (proofType === 'photo' && Boolean(activePhotoUrl)) ||
-        (proofType === 'ai_recap' && resolvedRecapCheck.verified) ||
+        (proofType === 'ai_recap' &&
+          (hasRemoteRecapCheck || recapPendingRemote) &&
+          resolvedRecapCheck.verified) ||
         (proofType === 'ai_quiz' && quizPassed);
 
       const effectiveProof: ProofType = effectiveCanVerify ? proofType : 'honor_only';
@@ -676,7 +686,8 @@ export function FocusStudio({
                 <p className="text-secondary mt-0.5 text-[11px] leading-[1.55] tabular-nums">
                   {fastStartEligible ? (
                     <>
-                      Start within 5 min of opening or planning for{' '}
+                      Start within 5 min of opening or planning and focus {IGNITION_MIN_MINUTES}+
+                      min for{' '}
                       <span className="text-primary font-mono font-semibold">
                         +{IGNITION_BONUS_PTS} PTS
                       </span>{' '}
@@ -1132,27 +1143,46 @@ export function FocusStudio({
                 id="focus-recap-input"
                 rows={3}
                 maxLength={1000}
+                disabled={publishing || verifyingRecap}
                 value={recapText}
                 onChange={(e) => setRecapText(e.target.value)}
                 placeholder="In 1–2 sentences, explain one thing you solved or learned (e.g., why SN2 reactions invert stereochemistry)..."
-                className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border p-4 text-sm leading-[1.55] transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
+                className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border p-4 text-sm leading-[1.55] transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-70"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p
                   className={`min-w-0 flex-1 text-xs leading-[1.55] ${
-                    activeRecapCheck.verified
+                    hasRemoteRecapCheck && activeRecapCheck.verified
                       ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                      : hasRemoteRecapCheck && !activeRecapCheck.verified
+                      ? 'text-amber-700 dark:text-amber-400 font-medium'
                       : 'text-secondary'
                   }`}
                 >
-                  {activeRecapCheck.verified ? '✓ ' : ''}
-                  {activeRecapCheck.feedback}
+                  {recapPendingRemote ? (
+                    'Ready for AI check — runs automatically when you click Share.'
+                  ) : (
+                    <>
+                      {hasRemoteRecapCheck && activeRecapCheck.verified ? '✓ ' : ''}
+                      {activeRecapCheck.feedback}
+                    </>
+                  )}
                 </p>
                 <div className="flex items-center gap-2">
-                  <SourceBadge source={activeRecapCheck.source} />
+                  {recapPendingRemote ? (
+                    <span
+                      className="chip-stamp"
+                      title="Gemini AI checks automatically when you click Verify or Share"
+                    >
+                      <Sparkles className="h-2.5 w-2.5 text-[#0095f6]" />
+                      AI ON SHARE
+                    </span>
+                  ) : (
+                    <SourceBadge source={activeRecapCheck.source} />
+                  )}
                   <button
                     type="button"
-                    disabled={verifyingRecap || !recapText.trim()}
+                    disabled={verifyingRecap || publishing || !trimmedRecap}
                     onClick={() => void handleVerifyRecap()}
                     className="btn-stamp"
                   >
@@ -1324,6 +1354,11 @@ export function FocusStudio({
                 {awardPreview.basePts} base
                 {awardPreview.ignitionBonusPts > 0 ? ` + ${awardPreview.ignitionBonusPts} ign` : ''}
                 {awardPreview.coopBonusPts > 0 ? ` + ${awardPreview.coopBonusPts} coop` : ''}
+                {startedFastBonus &&
+                elapsedMinutes < IGNITION_MIN_MINUTES &&
+                awardPreview.billableMinutes > 0
+                  ? ` · ign needs ${IGNITION_MIN_MINUTES}m+`
+                  : ''}
                 {verifiedAwardPreview
                   ? ` · 0.5× (verify for +${verifiedAwardPreview.totalAwardedPts})`
                   : previewProofType === 'honor_only'
@@ -1353,10 +1388,14 @@ export function FocusStudio({
               onClick={() => void handlePublish()}
               className="btn-primary flex-1 py-3"
             >
-              {publishing || verifyingRecap
+              {verifyingRecap
+                ? 'Verifying with AI...'
+                : publishing
                 ? 'Posting Receipt...'
                 : canVerify
                 ? 'Share Receipt to Squad'
+                : recapPendingRemote
+                ? 'Verify & Share Receipt'
                 : 'Share as Honor (0.5×)'}
             </button>
           </div>

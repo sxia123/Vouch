@@ -3,6 +3,7 @@ import type { LeaderboardEntry, Member, ProofType } from '../types';
 export const BASELINE_FLOOR_MINUTES = 60;
 export const MAX_IMPROVEMENT_BONUS = 0.25;
 export const IGNITION_BONUS_PTS = 30;
+export const IGNITION_MIN_MINUTES = 10;
 export const FAST_START_WINDOW_MS = 5 * 60 * 1000;
 export const CONSISTENCY_BONUS_PTS = 40;
 export const CONSISTENCY_MIN_DAYS = 4;
@@ -60,7 +61,7 @@ export function calculateSessionAward(input: SessionAwardInput): SessionAwardRes
     : 0.5;
   const basePts = Math.round(billableMinutes * verificationMultiplier);
   const ignitionBonusPts =
-    input.startedFastBonus && billableMinutes > 0
+    input.startedFastBonus && billableMinutes > 0 && safeDuration >= IGNITION_MIN_MINUTES
       ? Math.round(IGNITION_BONUS_PTS * verificationMultiplier)
       : 0;
   const coopBonusPts =
