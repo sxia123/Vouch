@@ -37,7 +37,9 @@ export function StoryViewer({
     storyQueue.findIndex((m) => m.id === initialMemberId)
   );
   const [currentIndex, setCurrentIndex] = useState(startIdx);
-  const [paused, setPaused] = useState(false);
+  const [manualPaused, setManualPaused] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+  const paused = manualPaused || inputFocused;
   const [replyText, setReplyText] = useState('');
   const [floatingReaction, setFloatingReaction] = useState<{ name: VouchEmojiName; key: number } | null>(null);
   const [progressPct, setProgressPct] = useState(0);
@@ -45,6 +47,16 @@ export function StoryViewer({
 
   const remainingMsRef = useRef(STORY_DURATION_MS);
   const startedAtRef = useRef<number | null>(null);
+  const reactionSeqRef = useRef(0);
+  const reactionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (reactionTimerRef.current !== null) {
+        window.clearTimeout(reactionTimerRef.current);
+      }
+    };
+  }, []);
 
   const safeIndex = storyQueue.length === 0 ? -1 : Math.min(currentIndex, storyQueue.length - 1);
   const activeMember = safeIndex >= 0 ? storyQueue[safeIndex] : undefined;
@@ -68,6 +80,7 @@ export function StoryViewer({
     setActiveTransitionMs(0);
     setProgressPct(0);
     setReplyText('');
+    setInputFocused(false);
   }, [safeIndex]);
 
   // Track exact elapsed time across pause/resume so progress bar never jumps or resets
@@ -128,7 +141,18 @@ export function StoryViewer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping) return;
       if (e.key === 'ArrowRight' && safeIndex < storyQueue.length - 1) {
         setCurrentIndex((i) => Math.min(i + 1, storyQueue.length - 1));
       }
@@ -162,7 +186,12 @@ export function StoryViewer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/95 p-0 backdrop-blur-md sm:p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Squad stories"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/95 p-0 backdrop-blur-md sm:p-6"
+    >
       <button
         type="button"
         onClick={onClose}
@@ -225,7 +254,11 @@ export function StoryViewer({
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-white/75">
                   {activeMember.isLive
-                    ? `${activeMember.liveSubject} · ${activeMember.liveMinutes}m`
+                    ? `${activeMember.liveSubject ?? 'Focusing'}${
+                        typeof activeMember.liveMinutes === 'number'
+                          ? ` · ${activeMember.liveMinutes}m`
+                          : ''
+                      }`
                     : latestReceipt?.createdAtLabel ?? activeMember.major}
                 </p>
               </div>
@@ -233,7 +266,7 @@ export function StoryViewer({
 
             <button
               type="button"
-              onClick={() => setPaused((p) => !p)}
+              onClick={() => setManualPaused((p) => !p)}
               aria-label={paused ? 'Play story' : 'Pause story'}
               className="rounded-full border border-white/10 bg-[#09090b]/35 p-2 text-white transition-colors duration-150 ease-out hover:bg-[#09090b]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
             >
@@ -265,10 +298,13 @@ export function StoryViewer({
                   <VouchEmoji name="spark" size={13} active /> In Deep Work
                 </span>
                 <h3 className="font-display mt-4 text-2xl font-extrabold tracking-[-0.03em] leading-tight">
-                  {activeMember.liveSubject}
+                  {activeMember.liveSubject ?? 'Focusing'}
                 </h3>
                 <p className="mt-2 font-mono text-xs leading-[1.55] tabular-nums text-white/75">
-                  {activeMember.liveMinutes}m in block · {activeMember.streakDays}d streak
+                  {typeof activeMember.liveMinutes === 'number'
+                    ? `${activeMember.liveMinutes}m in block · `
+                    : ''}
+                  {activeMember.streakDays}d streak
                 </p>
                 {onJoinBlock && (
                   <button
@@ -332,7 +368,15 @@ export function StoryViewer({
                 type="button"
                 aria-label={item.label}
                 onClick={() => {
-                  setFloatingReaction({ name: item.name, key: Date.now() });
+                  reactionSeqRef.current += 1;
+                  setFloatingReaction({ name: item.name, key: reactionSeqRef.current });
+                  if (reactionTimerRef.current !== null) {
+                    window.clearTimeout(reactionTimerRef.current);
+                  }
+                  reactionTimerRef.current = window.setTimeout(() => {
+                    reactionTimerRef.current = null;
+                    setFloatingReaction(null);
+                  }, 900);
                   onSendReaction(activeMember.id, item.emoji, latestReceipt?.id);
                 }}
                 className="reaction-pill h-10 w-10 border-white/15 bg-white/12 p-0 text-white backdrop-blur-sm hover:scale-105 hover:bg-white/22 dark:border-white/15 dark:bg-white/12 dark:hover:bg-white/22"
@@ -349,8 +393,8 @@ export function StoryViewer({
               disabled={!latestReceipt}
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
-              onFocus={() => setPaused(true)}
-              onBlur={() => setPaused(false)}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
               placeholder={
                 latestReceipt
                   ? `Reply to ${activeMember.username}...`

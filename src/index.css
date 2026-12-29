@@ -622,6 +622,10 @@ h3 {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
   .animate-heart-burst,
   .animate-live-pulse,
   .animate-vouch-pop,
@@ -631,8 +635,16 @@ h3 {
   .animate-spark-fly,
   .animate-confetti-fall,
   .animate-emoji-float,
+  .animate-fade-up,
+  .animate-toast-in,
   .bar-shimmer::after,
   .skeleton {
     animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
   }
 }

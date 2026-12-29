@@ -42,8 +42,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       window.localStorage.removeItem(DEMO_STORAGE_KEY);
       window.localStorage.removeItem(LIVE_STORAGE_KEY);
       window.localStorage.removeItem(MODE_STORAGE_KEY);
+      window.localStorage.removeItem('vouch_cloud_squad_id_v1');
+      window.localStorage.removeItem('vouch_custom_subjects_v1');
     } catch {
       // Ignore storage access errors during recovery
+    }
+    try {
+      window.sessionStorage.removeItem('vouch_app_opened_at_demo_v1');
+      window.sessionStorage.removeItem('vouch_app_opened_at_live_v1');
+      window.sessionStorage.removeItem('vouch_block_planned_at_demo_v1');
+      window.sessionStorage.removeItem('vouch_block_planned_at_live_v1');
+    } catch {
+      // Ignore sessionStorage access errors during recovery
     }
     window.location.reload();
   };

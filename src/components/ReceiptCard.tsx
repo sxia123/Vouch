@@ -62,7 +62,7 @@ export function ReceiptCard({
 
   const hasVouched = receipt.vouchIds.includes(currentUserId);
   const hasCapped = receipt.capIds.includes(currentUserId);
-  const isVerified = receipt.proofType !== 'honor_only';
+  const isVerified = receipt.proofType !== 'honor_only' && receipt.verificationMultiplier >= 1;
 
   const triggerVouch = () => {
     onToggleVouch(receipt.id);
@@ -195,6 +195,7 @@ export function ReceiptCard({
             type="button"
             onClick={triggerVouch}
             aria-label="Vouch for session"
+            aria-pressed={hasVouched}
             className="flex items-center gap-1 rounded-md p-0.5 transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-90"
           >
             <Heart
@@ -213,6 +214,7 @@ export function ReceiptCard({
             type="button"
             onClick={() => setShowComments((s) => !s)}
             aria-label="Toggle comments"
+            aria-expanded={showComments}
             className="text-primary hover:text-secondary rounded-md p-0.5 transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-90"
           >
             <MessageCircle className="h-[22px] w-[22px]" />
@@ -223,6 +225,7 @@ export function ReceiptCard({
             type="button"
             onClick={triggerCap}
             aria-label="Flag Cap?"
+            aria-pressed={hasCapped}
             title="Playful doubt button — ask your friend to drop extra proof"
             className={`btn-stamp ${capAnimKey > 0 ? 'animate-cap-wiggle' : ''} ${
               hasCapped
@@ -255,6 +258,7 @@ export function ReceiptCard({
           type="button"
           onClick={triggerBookmark}
           aria-label="Save receipt"
+          aria-pressed={receipt.bookmarked}
           className="text-primary hover:text-secondary rounded-md p-0.5 transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-90"
         >
           <Bookmark
@@ -275,7 +279,7 @@ export function ReceiptCard({
           >
             {receipt.vouchIds.length} {receipt.vouchIds.length === 1 ? 'vouch' : 'vouches'}
           </span>
-          {receipt.startedFastBonus && (
+          {receipt.startedFastBonus && receipt.billableMinutes > 0 && (
             <span className="chip-stamp tabular-nums">
               <VouchEmoji name="spark" size={12} active /> FAST START +
               {Math.round(IGNITION_BONUS_PTS * receipt.verificationMultiplier)}

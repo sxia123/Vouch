@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 interface VouchLogoMarkProps {
   size?: number;
   variant?: 'gradient' | 'mono' | 'outline';
@@ -9,8 +11,9 @@ export function VouchLogoMark({
   variant = 'gradient',
   className = '',
 }: VouchLogoMarkProps) {
-  const gradId = `vouch-grad-${variant}-${size}`;
-  const sheenId = `vouch-sheen-${variant}-${size}`;
+  const instanceId = useId().replace(/:/g, '');
+  const gradId = `vouch-grad-${variant}-${instanceId}`;
+  const sheenId = `vouch-sheen-${variant}-${instanceId}`;
 
   return (
     <svg
