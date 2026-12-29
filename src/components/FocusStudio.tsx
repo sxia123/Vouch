@@ -16,7 +16,13 @@ import {
 import type { Member, ProofType, Receipt, SquadConfig } from '../types';
 import { SUBJECT_OPTIONS } from '../data/seed';
 import { compressProofImage, isSafePhotoUrl } from '../lib/image';
-import { calculateSessionAward, formatMinutes, formatTimer } from '../lib/scoring';
+import {
+  calculateSessionAward,
+  FAST_START_WINDOW_MS,
+  formatMinutes,
+  formatTimer,
+  IGNITION_BONUS_PTS,
+} from '../lib/scoring';
 import { getRecallQuiz, verifyRecapLocally } from '../lib/verify';
 import {
   generateQuizRemote,
@@ -33,6 +39,7 @@ interface FocusStudioProps {
   squad: SquadConfig;
   liveSquadmates: Member[];
   isDemoMode: boolean;
+  appOpenedAt: number;
   preferredPartnerId?: string | null;
   onClearPreferredPartner?: () => void;
   onToast?: (message: string) => void;
@@ -43,6 +50,37 @@ type StudioStep = 'setup' | 'timer' | 'checkout';
 
 const CUSTOM_SUBJECTS_STORAGE_KEY = 'vouch_custom_subjects_v1';
 const MAX_CUSTOM_SUBJECT_LEN = 40;
+
+function getBlockPlannedKey(isDemoMode: boolean): string {
+  return isDemoMode ? 'vouch_block_planned_at_demo_v1' : 'vouch_block_planned_at_live_v1';
+}
+
+function loadBlockPlannedAt(isDemoMode: boolean): number | null {
+  try {
+    const raw = window.sessionStorage.getItem(getBlockPlannedKey(isDemoMode));
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= Date.now()) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return null;
+}
+
+function saveBlockPlannedAt(isDemoMode: boolean, timestamp: number | null): void {
+  try {
+    const key = getBlockPlannedKey(isDemoMode);
+    if (timestamp === null) {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, String(timestamp));
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
 
 function loadCustomSubjects(): string[] {
   try {
@@ -76,8 +114,13 @@ function saveCustomSubjects(subjects: string[]): void {
 
 function SourceBadge({ source }: { source: VerifySource }) {
   const isGemini = source === 'gemini';
+  const title = isGemini
+    ? 'Verified with Gemini AI'
+    : source === 'heuristic'
+    ? 'Gemini AI unavailable — using local fallback'
+    : 'Checked locally on device';
   return (
-    <span className="chip-stamp">
+    <span className="chip-stamp" title={title}>
       <Sparkles className={`h-2.5 w-2.5 ${isGemini ? 'text-[#0095f6]' : 'text-muted'}`} />
       {isGemini ? 'GEMINI AI' : 'LOCAL CHECK'}
     </span>
@@ -89,6 +132,7 @@ export function FocusStudio({
   squad,
   liveSquadmates,
   isDemoMode,
+  appOpenedAt,
   preferredPartnerId,
   onClearPreferredPartner,
   onToast,
@@ -105,8 +149,11 @@ export function FocusStudio({
   const [tinyStep, setTinyStep] = useState<string | null>(null);
   const [tinyStepSource, setTinyStepSource] = useState<VerifySource | null>(null);
   const [shrinkingTask, setShrinkingTask] = useState(false);
-  const [startedFastBonus, setStartedFastBonus] = useState(true);
-  const setupOpenedAtRef = useRef<number>(Date.now());
+  const [startedFastBonus, setStartedFastBonus] = useState(false);
+  const [blockPlannedAt, setBlockPlannedAt] = useState<number | null>(() =>
+    loadBlockPlannedAt(isDemoMode)
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Timer state (uses wall-clock anchor so background tabs stay accurate)
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -180,6 +227,19 @@ export function FocusStudio({
   }, [step, running]);
 
   useEffect(() => {
+    setBlockPlannedAt(loadBlockPlannedAt(isDemoMode));
+  }, [isDemoMode, appOpenedAt]);
+
+  useEffect(() => {
+    if (step !== 'setup') return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [step]);
+
+  useEffect(() => {
     quizRequestRef.current += 1;
     recapRequestRef.current += 1;
     setRemoteQuiz(null);
@@ -187,19 +247,25 @@ export function FocusStudio({
     setSelectedQuizIdx(null);
     setRecapRemote(null);
     setVerifyingRecap(false);
-  }, [subject]);
+  }, [subject, goalText]);
+
+  const recordBlockPlanned = () => {
+    if (blockPlannedAt !== null) return;
+    const ts = Date.now();
+    setBlockPlannedAt(ts);
+    saveBlockPlannedAt(isDemoMode, ts);
+  };
+
+  const fastStartAnchorAt =
+    blockPlannedAt !== null ? Math.min(appOpenedAt, blockPlannedAt) : appOpenedAt;
+  const fastStartRemainingMs = Math.max(
+    0,
+    FAST_START_WINDOW_MS - Math.max(0, nowMs - fastStartAnchorAt)
+  );
+  const fastStartEligible = fastStartRemainingMs > 0;
 
   const elapsedMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
   const needsHeartbeat = step === 'timer' && elapsedSeconds - heartbeatConfirmedAt >= 1500;
-
-  const awardPreview = calculateSessionAward({
-    durationMinutes: elapsedMinutes,
-    todayRawMinutesSoFar: currentUser.todayRawMinutes,
-    dailyCapMinutes: squad.dailyCapMinutes,
-    proofType,
-    startedFastBonus,
-    coopVerified: Boolean(coopPartner),
-  });
 
   const remainingCap = Math.max(0, squad.dailyCapMinutes - currentUser.todayRawMinutes);
   const localRecapCheck = verifyRecapLocally(recapText);
@@ -214,6 +280,26 @@ export function FocusStudio({
     (proofType === 'photo' && Boolean(safePhotoUrl)) ||
     (proofType === 'ai_recap' && activeRecapCheck.verified) ||
     (proofType === 'ai_quiz' && quizPassed);
+
+  const previewProofType: ProofType = canVerify ? proofType : 'honor_only';
+  const awardPreview = calculateSessionAward({
+    durationMinutes: elapsedMinutes,
+    todayRawMinutesSoFar: currentUser.todayRawMinutes,
+    dailyCapMinutes: squad.dailyCapMinutes,
+    proofType: previewProofType,
+    startedFastBonus,
+    coopVerified: Boolean(coopPartner),
+  });
+  const verifiedAwardPreview = !canVerify
+    ? calculateSessionAward({
+        durationMinutes: elapsedMinutes,
+        todayRawMinutesSoFar: currentUser.todayRawMinutes,
+        dailyCapMinutes: squad.dailyCapMinutes,
+        proofType,
+        startedFastBonus,
+        coopVerified: Boolean(coopPartner),
+      })
+    : null;
 
   const handleAddCustomSubject = () => {
     const cleaned = customSubjectDraft.trim().slice(0, MAX_CUSTOM_SUBJECT_LEN);
@@ -246,6 +332,7 @@ export function FocusStudio({
   };
 
   const handleShrinkTask = async () => {
+    recordBlockPlanned();
     setShrinkingTask(true);
     try {
       const result = await shrinkTaskRemote({
@@ -301,10 +388,8 @@ export function FocusStudio({
   };
 
   const handleStart = () => {
-    if (!isDemoMode) {
-      const withinFiveMins = Date.now() - setupOpenedAtRef.current <= 5 * 60 * 1000;
-      setStartedFastBonus(withinFiveMins);
-    }
+    const withinWindow = Date.now() - fastStartAnchorAt <= FAST_START_WINDOW_MS;
+    setStartedFastBonus(withinWindow);
     accumulatedRef.current = 0;
     segmentStartRef.current = Date.now();
     setElapsedSeconds(0);
@@ -464,7 +549,9 @@ export function FocusStudio({
             finalAward.wasCapped
               ? `Daily cap hit — ${finalAward.billableMinutes}m counted`
               : `Billable: ${finalAward.billableMinutes}m at ${finalAward.verificationMultiplier}×`,
-            finalAward.ignitionBonusPts > 0 ? '+30 Fast-Start Ignition Bonus!' : 'Keep the streak alive',
+            finalAward.ignitionBonusPts > 0
+              ? `+${finalAward.ignitionBonusPts} Fast-Start Ignition Bonus!`
+              : 'Keep the streak alive',
           ],
           accentColor: effectiveProof === 'honor_only' ? '#f59e0b' : '#8b5cf6',
           photoDataUrl: safePhotoUrl,
@@ -498,9 +585,10 @@ export function FocusStudio({
       setLoadingQuiz(false);
       accumulatedRef.current = 0;
       segmentStartRef.current = null;
-      setupOpenedAtRef.current = Date.now();
+      setBlockPlannedAt(null);
+      saveBlockPlannedAt(isDemoMode, null);
       setHeartbeatConfirmedAt(0);
-      setStartedFastBonus(true);
+      setStartedFastBonus(false);
       setElapsedSeconds(0);
       setStep('setup');
     } finally {
@@ -550,24 +638,34 @@ export function FocusStudio({
                   Fast-Start Ignition Bonus
                 </p>
                 <p className="text-secondary mt-0.5 text-[11px] leading-[1.55] tabular-nums">
-                  Start within 5 minutes to earn{' '}
-                  <span className="text-primary font-mono font-semibold">+30 PTS</span>.
+                  {fastStartEligible ? (
+                    <>
+                      Start within 5 min of opening or planning for{' '}
+                      <span className="text-primary font-mono font-semibold">
+                        +{IGNITION_BONUS_PTS} PTS
+                      </span>{' '}
+                      ({Math.round(IGNITION_BONUS_PTS * 0.5)} on honor).
+                    </>
+                  ) : (
+                    <>
+                      5-minute window elapsed since opening or planning — this block earns base
+                      points only.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
-            {isDemoMode ? (
-              <label className="text-secondary inline-flex shrink-0 cursor-pointer items-center gap-2 text-[11px] font-medium">
-                <input
-                  type="checkbox"
-                  checked={startedFastBonus}
-                  onChange={(e) => setStartedFastBonus(e.target.checked)}
-                  className="accent-zinc-900 dark:accent-zinc-100"
-                />
-                Eligible
-              </label>
-            ) : (
-              <span className="chip-stamp shrink-0">AUTO</span>
-            )}
+            <span
+              className={`chip-stamp shrink-0 tabular-nums ${
+                fastStartEligible
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                  : 'text-muted'
+              }`}
+            >
+              {fastStartEligible
+                ? `AUTO · ${formatTimer(Math.ceil(fastStartRemainingMs / 1000))}`
+                : 'EXPIRED'}
+            </span>
           </div>
 
           {/* Subject picker */}
@@ -710,7 +808,11 @@ export function FocusStudio({
               type="text"
               maxLength={200}
               value={goalText}
-              onChange={(e) => setGoalText(e.target.value)}
+              onChange={(e) => {
+                const nextGoal = e.target.value;
+                if (nextGoal.trim().length > 0) recordBlockPlanned();
+                setGoalText(nextGoal);
+              }}
               placeholder="e.g., Finish Problem Set #3 questions 1–4"
               className="bg-elevated border-hairline text-primary placeholder:text-muted w-full rounded-xl border px-4 py-3 text-sm leading-[1.55] transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50"
             />
@@ -1118,6 +1220,11 @@ export function FocusStudio({
                 {awardPreview.basePts} base
                 {awardPreview.ignitionBonusPts > 0 ? ` + ${awardPreview.ignitionBonusPts} ign` : ''}
                 {awardPreview.coopBonusPts > 0 ? ` + ${awardPreview.coopBonusPts} coop` : ''}
+                {verifiedAwardPreview
+                  ? ` · 0.5× (verify for +${verifiedAwardPreview.totalAwardedPts})`
+                  : previewProofType === 'honor_only'
+                  ? ' · 0.5× honor'
+                  : ''}
               </p>
             </div>
             <div className="text-right font-mono tabular-nums">

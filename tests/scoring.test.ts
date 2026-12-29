@@ -4,6 +4,7 @@ import {
   BASELINE_FLOOR_MINUTES,
   CONSISTENCY_BONUS_PTS,
   CONSISTENCY_MIN_DAYS,
+  FAST_START_WINDOW_MS,
   IGNITION_BONUS_PTS,
   MAX_IMPROVEMENT_BONUS,
   calculateSessionAward,
@@ -41,6 +42,7 @@ describe('scoring constants', () => {
     assert.equal(BASELINE_FLOOR_MINUTES, 60);
     assert.equal(MAX_IMPROVEMENT_BONUS, 0.25);
     assert.equal(IGNITION_BONUS_PTS, 30);
+    assert.equal(FAST_START_WINDOW_MS, 5 * 60 * 1000);
     assert.equal(CONSISTENCY_BONUS_PTS, 40);
     assert.equal(CONSISTENCY_MIN_DAYS, 4);
   });
@@ -242,11 +244,36 @@ describe('calculateSessionAward', () => {
       startedFastBonus: true,
       coopVerified: true,
     });
-    // basePts = Math.round(45 * 0.5) = 23; coop = Math.round(23 * 0.1) = 2
+    // basePts = Math.round(45 * 0.5) = 23; ign = Math.round(30 * 0.5) = 15; coop = Math.round(23 * 0.1) = 2
     assert.equal(honorCoop.basePts, 23);
-    assert.equal(honorCoop.ignitionBonusPts, 30);
+    assert.equal(honorCoop.ignitionBonusPts, 15);
     assert.equal(honorCoop.coopBonusPts, 2);
-    assert.equal(honorCoop.totalAwardedPts, 55);
+    assert.equal(honorCoop.totalAwardedPts, 40);
+
+    const block25Verified = calculateSessionAward({
+      durationMinutes: 25,
+      todayRawMinutesSoFar: 0,
+      dailyCapMinutes: 360,
+      proofType: 'ai_recap',
+      startedFastBonus: true,
+      coopVerified: true,
+    });
+    // 25 + 30 + 3 = 58
+    assert.equal(block25Verified.totalAwardedPts, 58);
+
+    const block25Honor = calculateSessionAward({
+      durationMinutes: 25,
+      todayRawMinutesSoFar: 0,
+      dailyCapMinutes: 360,
+      proofType: 'honor_only',
+      startedFastBonus: true,
+      coopVerified: true,
+    });
+    // 13 + 15 + 1 = 29 (half of 58)
+    assert.equal(block25Honor.basePts, 13);
+    assert.equal(block25Honor.ignitionBonusPts, 15);
+    assert.equal(block25Honor.coopBonusPts, 1);
+    assert.equal(block25Honor.totalAwardedPts, 29);
   });
 });
 

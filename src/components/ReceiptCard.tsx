@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { Member, Receipt } from '../types';
+import { IGNITION_BONUS_PTS } from '../lib/scoring';
 import { Avatar } from './Avatar';
 import { ProofCanvas } from './ProofCanvas';
 import { VouchEmoji } from './VouchEmoji';
@@ -276,7 +277,8 @@ export function ReceiptCard({
           </span>
           {receipt.startedFastBonus && (
             <span className="chip-stamp tabular-nums">
-              <VouchEmoji name="spark" size={12} active /> FAST START +30
+              <VouchEmoji name="spark" size={12} active /> FAST START +
+              {Math.round(IGNITION_BONUS_PTS * receipt.verificationMultiplier)}
             </span>
           )}
           {receipt.coopVerified && (

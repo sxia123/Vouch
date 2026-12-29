@@ -28,7 +28,7 @@ A **2–12 person friend-squad feed & leaderboard** paired with a **co-op weekly
 ## Tech Stack
 
 - **Frontend:** Vite + React 19 + TypeScript + Tailwind CSS v4 + Lucide Icons + PWA (`public/manifest.webmanifest`)
-- **Hosting & AI Verification:** Vercel (`vercel.json` SPA rewrites + `/api/verify.ts` powered by Gemini 2.0 Flash with automatic local fallback)
+- **Hosting & AI Verification:** Vercel (`vercel.json` SPA rewrites + `/api/verify.ts` powered by Gemini 3.5 Flash-Lite with automatic local fallback)
 - **Persistence:** Zero-config `localStorage` Demo & Live modes out of the box (with client-side proof image compression + quota warnings), ready to connect to Supabase Auth/Postgres/Realtime/Storage
 
 ## Key Features Wired

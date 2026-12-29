@@ -17,7 +17,7 @@ import {
   INITIAL_RECEIPTS,
   INITIAL_SQUAD,
 } from './data/seed';
-import { calculateWeeklyLeaderboard } from './lib/scoring';
+import { calculateWeeklyLeaderboard, IGNITION_BONUS_PTS } from './lib/scoring';
 import {
   type AppMode,
   type AppState,
@@ -63,6 +63,43 @@ import {
 
 const THEME_KEY = 'vouch_theme';
 const CLOUD_SQUAD_KEY = 'vouch_cloud_squad_id_v1';
+const APP_OPENED_AT_KEYS: Record<AppMode, string> = {
+  demo: 'vouch_app_opened_at_demo_v1',
+  live: 'vouch_app_opened_at_live_v1',
+};
+const BLOCK_PLANNED_AT_KEYS: Record<AppMode, string> = {
+  demo: 'vouch_block_planned_at_demo_v1',
+  live: 'vouch_block_planned_at_live_v1',
+};
+
+function loadOrInitAppOpenedAt(targetMode: AppMode): number {
+  const now = Date.now();
+  const key = APP_OPENED_AT_KEYS[targetMode];
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0 && parsed <= now) {
+        return parsed;
+      }
+    }
+    window.sessionStorage.setItem(key, String(now));
+  } catch {
+    // Ignore storage failures
+  }
+  return now;
+}
+
+function resetFastStartTimestamps(targetMode: AppMode): number {
+  const now = Date.now();
+  try {
+    window.sessionStorage.setItem(APP_OPENED_AT_KEYS[targetMode], String(now));
+    window.sessionStorage.removeItem(BLOCK_PLANNED_AT_KEYS[targetMode]);
+  } catch {
+    // Ignore storage failures
+  }
+  return now;
+}
 
 function loadCloudSquadId(): string | null {
   try {
@@ -147,6 +184,10 @@ function loadInitialMode(hasJoinInvite: boolean): AppMode {
 export default function App() {
   const [inviteJoinCode, setInviteJoinCode] = useState<string | null>(() => readJoinCodeFromUrl());
   const [mode, setMode] = useState<AppMode>(() => loadInitialMode(Boolean(readJoinCodeFromUrl())));
+  const [appOpenedAtByMode, setAppOpenedAtByMode] = useState<Record<AppMode, number>>(() => ({
+    demo: loadOrInitAppOpenedAt('demo'),
+    live: loadOrInitAppOpenedAt('live'),
+  }));
   const [demoState, setDemoState] = useState<AppState>(() => loadDemoState());
   const [liveState, setLiveState] = useState<AppState | null>(() => loadLiveState());
   const [cloudSquadId, setCloudSquadId] = useState<string | null>(() => loadCloudSquadId());
@@ -502,9 +543,12 @@ export default function App() {
   ) => {
     const safeMinutes = Math.max(0, Math.round(durationMinutes));
     const safeAwardedPts = Math.max(0, Math.round(receipt.awardedPts));
-    // Only count the +30 Ignition bonus when the session actually earned billable points
+    // Only count the Ignition bonus when the session actually earned billable points
+    const expectedIgnitionPts = Math.round(IGNITION_BONUS_PTS * receipt.verificationMultiplier);
     const effectiveFlatBonus =
-      startedFastBonus && receipt.billableMinutes > 0 && safeAwardedPts >= 30 ? 30 : 0;
+      startedFastBonus && receipt.billableMinutes > 0 && safeAwardedPts >= expectedIgnitionPts
+        ? expectedIgnitionPts
+        : 0;
     const effectiveBasePts = Math.max(0, safeAwardedPts - effectiveFlatBonus);
     const dayIdx = mode === 'live' ? getTodayWeekdayIndex() : 4;
     updateState((prev) => ({
@@ -762,6 +806,8 @@ export default function App() {
       }
       clearLiveState();
       setLiveState(null);
+      const resetAt = resetFastStartTimestamps('live');
+      setAppOpenedAtByMode((prev) => ({ ...prev, live: resetAt }));
       setActiveTab('home');
       showToast('Live workspace cleared — ready to set up fresh.');
     } else {
@@ -777,6 +823,8 @@ export default function App() {
         activities: INITIAL_ACTIVITIES,
         viewedStoryIds: [],
       });
+      const resetAt = resetFastStartTimestamps('demo');
+      setAppOpenedAtByMode((prev) => ({ ...prev, demo: resetAt }));
       setActiveTab('home');
       showToast('Demo squad reset.');
     }
@@ -1031,6 +1079,7 @@ export default function App() {
                 squad={state.squad}
                 liveSquadmates={liveSquadmates}
                 isDemoMode={mode === 'demo'}
+                appOpenedAt={appOpenedAtByMode[mode]}
                 preferredPartnerId={coopPartnerId}
                 onClearPreferredPartner={() => setCoopPartnerId(null)}
                 onToast={showToast}

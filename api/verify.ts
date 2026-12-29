@@ -1,7 +1,8 @@
 /**
  * Vercel Serverless Function for Vouch AI proof-of-work verification.
- * Uses Gemini 2.0 Flash REST API via process.env.GEMINI_API_KEY with strict
- * timeouts and deterministic heuristic fallbacks so students are never blocked.
+ * Uses Gemini REST API (default: gemini-3.5-flash-lite, override via GEMINI_MODEL)
+ * via process.env.GEMINI_API_KEY with strict timeouts and deterministic heuristic
+ * fallbacks so students are never blocked.
  */
 
 export type VerifyMode = 'verify_recap' | 'generate_quiz' | 'shrink_task';
@@ -58,13 +59,14 @@ interface GeminiCandidateResponse {
     content?: {
       parts?: Array<{
         text?: string;
+        thought?: boolean;
       }>;
     };
   }>;
 }
 
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const SAFE_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
 const GEMINI_TIMEOUT_MS = 8000;
 const MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -257,6 +259,16 @@ function getGeminiApiKey(): string | undefined {
   return key && key.length > 0 ? key : undefined;
 }
 
+function getGeminiEndpoint(): string {
+  const runtime = globalThis as {
+    process?: { env?: Record<string, string | undefined> };
+  };
+  const configured = runtime.process?.env?.GEMINI_MODEL?.trim();
+  const model =
+    configured && SAFE_MODEL_RE.test(configured) ? configured : DEFAULT_GEMINI_MODEL;
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
 function cleanInput(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLength);
@@ -278,16 +290,30 @@ function parseJsonText(raw: string): unknown {
 async function callGeminiJson(
   prompt: string,
   temperature: number,
-  maxOutputTokens: number
+  maxOutputTokens: number,
+  responseSchema?: Record<string, unknown>
 ): Promise<unknown | null> {
   const apiKey = getGeminiApiKey();
-  if (!apiKey) return null;
+  if (!apiKey) {
+    console.warn('[verify] GEMINI_API_KEY is not configured; using heuristic fallback.');
+    return null;
+  }
 
+  const endpoint = getGeminiEndpoint();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
 
   try {
-    const response = await fetch(GEMINI_ENDPOINT, {
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: 'application/json',
+      temperature,
+      maxOutputTokens,
+    };
+    if (responseSchema) {
+      generationConfig.responseSchema = responseSchema;
+    }
+
+    const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -301,22 +327,33 @@ async function callGeminiJson(
             parts: [{ text: prompt }],
           },
         ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature,
-          maxOutputTokens,
-        },
+        generationConfig,
       }),
     });
 
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.warn(
+        `[verify] Gemini request failed (${response.status}) for ${endpoint}; using heuristic fallback.`
+      );
+      return null;
+    }
 
     const data = (await response.json()) as GeminiCandidateResponse;
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (typeof text !== 'string' || !text.trim()) return null;
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const text = parts
+      .filter((part) => !part.thought && typeof part.text === 'string')
+      .map((part) => part.text)
+      .join('')
+      .trim();
+    if (!text) {
+      console.warn('[verify] Gemini returned empty content; using heuristic fallback.');
+      return null;
+    }
 
     return parseJsonText(text);
-  } catch {
+  } catch (err) {
+    const reason = err instanceof Error ? err.name : 'unknown_error';
+    console.warn(`[verify] Gemini call error (${reason}); using heuristic fallback.`);
     return null;
   } finally {
     clearTimeout(timeoutId);
@@ -374,7 +411,7 @@ async function handleVerifyRecap(body: VerifyRecapRequest): Promise<Response> {
 
   const heuristic = heuristicVerifyRecap(text);
   // Skip remote API call for trivially empty/generic inputs to save quota and latency.
-  if (text.length < 18 || !getGeminiApiKey()) {
+  if (text.length < 18) {
     return jsonResponse(heuristic, 200);
   }
 
@@ -393,7 +430,15 @@ async function handleVerifyRecap(body: VerifyRecapRequest): Promise<Response> {
     `Student Submission: ${JSON.stringify(text)}`,
   ].join('\n');
 
-  const raw = await callGeminiJson(prompt, 0.2, 220);
+  const raw = await callGeminiJson(prompt, 0.2, 512, {
+    type: 'OBJECT',
+    properties: {
+      verified: { type: 'BOOLEAN' },
+      confidence: { type: 'NUMBER' },
+      feedback: { type: 'STRING' },
+    },
+    required: ['verified', 'confidence', 'feedback'],
+  });
   if (!isValidVerifyPayload(raw)) {
     return jsonResponse(heuristic, 200);
   }
@@ -475,7 +520,19 @@ async function handleGenerateQuiz(body: GenerateQuizRequest): Promise<Response> 
     goal ? `Session Goal: ${JSON.stringify(goal)}` : 'Session Goal: General review',
   ].join('\n');
 
-  const raw = await callGeminiJson(prompt, 0.5, 360);
+  const raw = await callGeminiJson(prompt, 0.5, 768, {
+    type: 'OBJECT',
+    properties: {
+      question: { type: 'STRING' },
+      options: {
+        type: 'ARRAY',
+        items: { type: 'STRING' },
+      },
+      correctIndex: { type: 'INTEGER' },
+      explanation: { type: 'STRING' },
+    },
+    required: ['question', 'options', 'correctIndex', 'explanation'],
+  });
   if (!isValidQuizPayload(raw)) {
     return jsonResponse(fallback, 200);
   }
@@ -552,7 +609,13 @@ async function handleShrinkTask(body: ShrinkTaskRequest): Promise<Response> {
     `Task: ${JSON.stringify(goal)}`,
   ].join('\n');
 
-  const raw = await callGeminiJson(prompt, 0.4, 160);
+  const raw = await callGeminiJson(prompt, 0.4, 384, {
+    type: 'OBJECT',
+    properties: {
+      firstStep: { type: 'STRING' },
+    },
+    required: ['firstStep'],
+  });
   if (!isValidShrinkPayload(raw)) {
     return jsonResponse(fallback, 200);
   }
