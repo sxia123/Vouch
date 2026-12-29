@@ -52,7 +52,12 @@ export function calculateSessionAward(input: SessionAwardInput): SessionAwardRes
   const billableMinutes = Math.min(safeDuration, remainingCap);
   const wasCapped = billableMinutes < safeDuration;
 
-  const verificationMultiplier = VERIFICATION_MULTIPLIERS[input.proofType] ?? 0.5;
+  const verificationMultiplier = Object.prototype.hasOwnProperty.call(
+    VERIFICATION_MULTIPLIERS,
+    input.proofType
+  )
+    ? VERIFICATION_MULTIPLIERS[input.proofType]
+    : 0.5;
   const basePts = Math.round(billableMinutes * verificationMultiplier);
   const ignitionBonusPts =
     input.startedFastBonus && billableMinutes > 0
@@ -120,7 +125,16 @@ export function calculateWeeklyLeaderboard(
     };
   });
 
-  scored.sort((a, b) => b.totalPts - a.totalPts);
+  scored.sort(
+    (a, b) =>
+      b.totalPts - a.totalPts ||
+      toFiniteNonNeg(b.member.weekCappedMinutes, 0) -
+        toFiniteNonNeg(a.member.weekCappedMinutes, 0) ||
+      toFiniteNonNeg(b.member.daysActiveThisWeek, 0) -
+        toFiniteNonNeg(a.member.daysActiveThisWeek, 0) ||
+      a.member.username.localeCompare(b.member.username) ||
+      a.member.id.localeCompare(b.member.id)
+  );
   return scored.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
 }
 

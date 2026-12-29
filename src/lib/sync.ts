@@ -10,10 +10,13 @@ import type {
   SquadConfig,
   VisualStyle,
 } from '../types';
+import { isSafePhotoUrl } from './image';
 import {
   AVATAR_GRADIENTS,
   generateInviteCode,
   getInitials,
+  isSafeGradient,
+  isSafeHexColor,
   type AppState,
 } from './storage';
 import { supabase } from './supabase';
@@ -150,6 +153,7 @@ const NOT_CONFIGURED_ERROR =
 
 const PROOF_BUCKET = 'proof-photos';
 const SIGNED_URL_TTL_SECONDS = 3600;
+const MAX_PROOF_PHOTO_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const SAFE_PHOTO_PATH_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9._-]+$/i;
@@ -164,23 +168,8 @@ export function isSafePhotoPath(path: string | null | undefined): path is string
   return SAFE_PHOTO_PATH_RE.test(trimmed);
 }
 
-function isSafeRenderedPhotoUrl(url: unknown): url is string {
-  if (typeof url !== 'string' || !url.trim()) return false;
-  const trimmed = url.trim();
-  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return true;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:') return true;
-    if (
-      parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
-    ) {
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
+function toFiniteNonNeg(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : fallback;
 }
 
 function errorMessage(err: unknown): string {
@@ -363,7 +352,12 @@ export async function updateProfileRemote(updates: {
   }
   if (updates.major !== undefined) payload.major = updates.major.trim().slice(0, 80);
   if (updates.bio !== undefined) payload.bio = updates.bio.trim().slice(0, 240);
-  if (updates.avatarGradient !== undefined) payload.avatar_gradient = updates.avatarGradient;
+  if (updates.avatarGradient !== undefined) {
+    if (!isSafeGradient(updates.avatarGradient)) {
+      return { data: null, error: 'Invalid avatar gradient.' };
+    }
+    payload.avatar_gradient = updates.avatarGradient.trim();
+  }
   if (updates.baselineMinutesPerDay !== undefined && Number.isFinite(updates.baselineMinutesPerDay)) {
     payload.baseline_minutes_per_day = Math.max(0, Math.min(720, Math.round(updates.baselineMinutesPerDay)));
   }
@@ -429,8 +423,25 @@ export async function createSquadRemote(
   const name = input.name.trim();
   if (!name) return { data: null, error: 'Squad name is required.' };
 
-  const dailyCap = Math.max(360, Math.min(480, Math.round(input.dailyCapMinutes ?? 360)));
-  const targetPts = Math.max(100, Math.round(input.weeklyCoopTargetPts ?? 2400));
+  const dailyCap = Math.max(
+    360,
+    Math.min(
+      480,
+      Math.round(
+        typeof input.dailyCapMinutes === 'number' && Number.isFinite(input.dailyCapMinutes)
+          ? input.dailyCapMinutes
+          : 360
+      )
+    )
+  );
+  const targetPts = Math.max(
+    100,
+    Math.round(
+      typeof input.weeklyCoopTargetPts === 'number' && Number.isFinite(input.weeklyCoopTargetPts)
+        ? input.weeklyCoopTargetPts
+        : 2400
+    )
+  );
   const inviteCode = (input.inviteCode ?? generateInviteCode()).trim().toUpperCase();
 
   const { data, error } = await supabase.rpc('create_squad_with_owner', {
@@ -481,6 +492,9 @@ export async function updateSquadRemote(
     payload.name = cleanName;
   }
   if (updates.dailyCapMinutes !== undefined) {
+    if (!Number.isFinite(updates.dailyCapMinutes)) {
+      return { data: null, error: 'Daily cap must be a valid number between 360 and 480 minutes.' };
+    }
     payload.daily_cap_minutes = Math.max(360, Math.min(480, Math.round(updates.dailyCapMinutes)));
   }
 
@@ -525,7 +539,7 @@ export async function fetchSquadStateRemote(
         .eq('status', 'completed')
         .gte('started_at', lookbackStart.toISOString())
         .order('created_at', { ascending: false })
-        .limit(200),
+        .limit(500),
     ]);
 
     if (squadRes.error) return { data: null, error: squadRes.error.message };
@@ -536,6 +550,9 @@ export async function fetchSquadStateRemote(
     const squad = mapSquadRow(squadRes.data as SquadRow);
     const memberRows = (membersRes.data ?? []) as SquadMemberRow[];
     const sessionRows = (sessionsRes.data ?? []) as FocusSessionRow[];
+    if (sessionRows.length >= 500) {
+      console.warn('[sync] fetchSquadStateRemote hit 500-session limit; older sessions may be omitted.');
+    }
     const userIds = Array.from(new Set(memberRows.map((m) => m.user_id)));
     const sessionIds = sessionRows.map((s) => s.id);
 
@@ -587,7 +604,8 @@ export async function fetchSquadStateRemote(
             !entry.error &&
             entry.path &&
             isSafePhotoPath(entry.path) &&
-            isSafeRenderedPhotoUrl(entry.signedUrl)
+            typeof entry.signedUrl === 'string' &&
+            isSafePhotoUrl(entry.signedUrl)
           ) {
             signedUrlByPath.set(entry.path, entry.signedUrl);
           }
@@ -688,7 +706,10 @@ export async function fetchSquadStateRemote(
         username,
         displayName,
         initials: getInitials(displayName),
-        avatarGradient: profile?.avatar_gradient || AVATAR_GRADIENTS[idx % AVATAR_GRADIENTS.length],
+        avatarGradient:
+          profile?.avatar_gradient && isSafeGradient(profile.avatar_gradient)
+            ? profile.avatar_gradient.trim()
+            : AVATAR_GRADIENTS[idx % AVATAR_GRADIENTS.length],
         major: profile?.major ?? '',
         bio: profile?.bio ?? '',
         isCurrentUser: currentUserId !== null && sm.user_id === currentUserId,
@@ -730,12 +751,14 @@ export async function fetchSquadStateRemote(
           ? rawVisual.snippets.filter((item): item is string => typeof item === 'string')
           : [],
         accentColor:
-          typeof rawVisual.accentColor === 'string' && rawVisual.accentColor
-            ? rawVisual.accentColor
+          typeof rawVisual.accentColor === 'string' && isSafeHexColor(rawVisual.accentColor)
+            ? rawVisual.accentColor.trim()
             : '#d62976',
         photoDataUrl:
           signedPhotoUrl ??
-          (isSafeRenderedPhotoUrl(rawVisual.photoDataUrl) ? rawVisual.photoDataUrl : undefined),
+          (typeof rawVisual.photoDataUrl === 'string' && isSafePhotoUrl(rawVisual.photoDataUrl)
+            ? rawVisual.photoDataUrl
+            : undefined),
       };
 
       const timestampIso = session.ended_at ?? session.created_at;
@@ -774,56 +797,74 @@ export async function fetchSquadStateRemote(
     const sortedComments = [...commentRows].sort(
       (a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0)
     );
-    const activities: ActivityItem[] = [];
-    for (const reaction of sortedReactions.slice(-15).reverse()) {
+    const datedActivities: Array<{ item: ActivityItem; timestampMs: number }> = [];
+    for (const reaction of sortedReactions.slice(-40)) {
       if (reaction.kind === 'cheer') continue;
-      const ts = new Date(reaction.created_at);
-      activities.push({
-        id: `rx_${reaction.id}`,
-        actorId: reaction.user_id,
-        type: reaction.kind === 'vouch' ? 'vouch' : 'cap',
-        text:
-          reaction.kind === 'vouch'
-            ? 'vouched for a study receipt.'
-            : 'dropped a playful Cap? check.',
-        timeLabel: formatRelativeTime(reaction.created_at),
-        bucket: isSameUtcDay(ts, now) ? 'Today' : 'This Week',
-        receiptId: reaction.session_id,
+      const parsedMs = Date.parse(reaction.created_at);
+      const timestampMs = Number.isNaN(parsedMs) ? 0 : parsedMs;
+      const ts = new Date(timestampMs);
+      datedActivities.push({
+        timestampMs,
+        item: {
+          id: `rx_${reaction.id}`,
+          actorId: reaction.user_id,
+          type: reaction.kind === 'vouch' ? 'vouch' : 'cap',
+          text:
+            reaction.kind === 'vouch'
+              ? 'vouched for a study receipt.'
+              : 'dropped a playful Cap? check.',
+          timeLabel: formatRelativeTime(reaction.created_at),
+          bucket: isSameUtcDay(ts, now) ? 'Today' : 'This Week',
+          receiptId: reaction.session_id,
+        },
       });
     }
-    for (const comment of sortedComments.slice(-15).reverse()) {
-      const ts = new Date(comment.created_at);
-      activities.push({
-        id: `cm_${comment.id}`,
-        actorId: comment.author_id,
-        type: 'comment',
-        text: `commented: "${comment.text.slice(0, 60)}"`,
-        timeLabel: formatRelativeTime(comment.created_at),
-        bucket: isSameUtcDay(ts, now) ? 'Today' : 'This Week',
-        receiptId: comment.session_id,
+    for (const comment of sortedComments.slice(-40)) {
+      const parsedMs = Date.parse(comment.created_at);
+      const timestampMs = Number.isNaN(parsedMs) ? 0 : parsedMs;
+      const ts = new Date(timestampMs);
+      datedActivities.push({
+        timestampMs,
+        item: {
+          id: `cm_${comment.id}`,
+          actorId: comment.author_id,
+          type: 'comment',
+          text: `commented: "${comment.text.slice(0, 60)}"`,
+          timeLabel: formatRelativeTime(comment.created_at),
+          bucket: isSameUtcDay(ts, now) ? 'Today' : 'This Week',
+          receiptId: comment.session_id,
+        },
       });
     }
     const sortedJoins = [...memberRows].sort(
       (a, b) => (Date.parse(a.joined_at) || 0) - (Date.parse(b.joined_at) || 0)
     );
-    for (const sm of sortedJoins.slice(-5).reverse()) {
-      const ts = new Date(sm.joined_at);
-      activities.push({
-        id: `jn_${sm.user_id}`,
-        actorId: sm.user_id,
-        type: 'join',
-        text: `joined ${squad.name}.`,
-        timeLabel: formatRelativeTime(sm.joined_at),
-        bucket: isSameUtcDay(ts, now) ? 'Today' : 'This Week',
+    for (const sm of sortedJoins.slice(-12)) {
+      const parsedMs = Date.parse(sm.joined_at);
+      const timestampMs = Number.isNaN(parsedMs) ? 0 : parsedMs;
+      const ts = new Date(timestampMs);
+      datedActivities.push({
+        timestampMs,
+        item: {
+          id: `jn_${sm.user_id}`,
+          actorId: sm.user_id,
+          type: 'join',
+          text: `joined ${squad.name}.`,
+          timeLabel: formatRelativeTime(sm.joined_at),
+          bucket: isSameUtcDay(ts, now) ? 'Today' : 'This Week',
+        },
       });
     }
+
+    datedActivities.sort((a, b) => b.timestampMs - a.timestampMs);
+    const activities = datedActivities.slice(0, 40).map((entry) => entry.item);
 
     return {
       data: {
         squad,
         members,
         receipts,
-        activities: activities.slice(0, 40),
+        activities,
         viewedStoryIds: [],
       },
       error: null,
@@ -848,13 +889,20 @@ export async function uploadProofPhotoRemote(
   const userId = await resolveUserId(explicitUserId);
   if (!userId) return { data: null, error: 'You must be signed in to upload proof photos.' };
 
-  const mimeType = file.type || 'image/jpeg';
+  const mimeType = (file.type || 'image/jpeg').trim().toLowerCase();
   if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
     return { data: null, error: 'Only JPEG, PNG, and WebP proof photos are supported.' };
   }
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { data: null, error: 'Proof photo is empty or invalid.' };
+  }
+  if (file.size > MAX_PROOF_PHOTO_BYTES) {
+    return { data: null, error: 'Proof photo exceeds the 5 MB upload limit.' };
+  }
 
   const ext = mimeToExtension(mimeType);
-  const safeSessionPart = sessionId ? sessionId.replace(/[^a-zA-Z0-9_-]/g, '') : 'proof';
+  const safeSessionPart =
+    (sessionId ? sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : '') || 'proof';
   const filePath = `${squadId}/${userId}/${safeSessionPart}-${Date.now()}.${ext}`;
   if (!isSafePhotoPath(filePath)) {
     return { data: null, error: 'Invalid upload destination path.' };
@@ -873,7 +921,12 @@ export async function uploadProofPhotoRemote(
     .from(PROOF_BUCKET)
     .createSignedUrl(filePath, SIGNED_URL_TTL_SECONDS);
 
-  if (signedError || !signedData?.signedUrl || !isSafeRenderedPhotoUrl(signedData.signedUrl)) {
+  if (
+    signedError ||
+    !signedData?.signedUrl ||
+    typeof signedData.signedUrl !== 'string' ||
+    !isSafePhotoUrl(signedData.signedUrl)
+  ) {
     return { data: null, error: signedError?.message ?? 'Uploaded photo but failed to create signed URL.' };
   }
 
@@ -892,22 +945,42 @@ export async function publishReceiptRemote(
   if (receipt.photoPath !== undefined && !isSafePhotoPath(receipt.photoPath)) {
     return { data: null, error: 'Invalid proof photo path.' };
   }
+  if (!isSafeHexColor(receipt.visual.accentColor)) {
+    return { data: null, error: 'Invalid receipt accent color.' };
+  }
 
-  const activeMinutes = Math.max(0, Math.min(720, Math.round(receipt.durationMinutes)));
-  const billableMinutes = Math.min(activeMinutes, Math.min(480, Math.max(0, Math.round(receipt.billableMinutes))));
+  const activeMinutes = Math.max(0, Math.min(720, Math.round(toFiniteNonNeg(receipt.durationMinutes, 0))));
+  const billableMinutes = Math.min(activeMinutes, Math.min(480, Math.round(toFiniteNonNeg(receipt.billableMinutes, 0))));
+  const mult =
+    receipt.verificationMultiplier === 0 ||
+    receipt.verificationMultiplier === 0.5 ||
+    receipt.verificationMultiplier === 1
+      ? receipt.verificationMultiplier
+      : receipt.proofType === 'honor_only'
+        ? 0.5
+        : 1;
   const endedAt = new Date();
   const startedAt = new Date(endedAt.getTime() - activeMinutes * 60_000);
 
+  const expectedBasePts = Math.round(billableMinutes * mult);
   const computedBasePts =
     receipt.basePts !== undefined
-      ? Math.max(0, Math.min(billableMinutes, Math.round(receipt.basePts)))
-      : Math.round(billableMinutes * receipt.verificationMultiplier);
-  const maxAwardedPts = Math.ceil(billableMinutes * 1.1) + 60;
+      ? Math.max(0, Math.min(expectedBasePts, Math.round(toFiniteNonNeg(receipt.basePts, expectedBasePts))))
+      : expectedBasePts;
+  const maxFlatBonus =
+    billableMinutes > 0
+      ? (receipt.startedFastBonus ? Math.round(30 * mult) : 0) +
+        (receipt.coopVerified ? Math.round(computedBasePts * 0.1) : 0)
+      : 0;
+  const rawAwardedRounded = Math.round(toFiniteNonNeg(receipt.awardedPts, computedBasePts));
   const computedFlatBonus =
     receipt.flatBonusPts !== undefined
-      ? Math.max(0, Math.min(60, Math.round(receipt.flatBonusPts)))
-      : Math.max(0, Math.min(60, Math.round(receipt.awardedPts) - computedBasePts));
-  const safeAwardedPts = Math.max(0, Math.min(maxAwardedPts, Math.round(receipt.awardedPts)));
+      ? Math.max(0, Math.min(maxFlatBonus, Math.round(toFiniteNonNeg(receipt.flatBonusPts, 0))))
+      : Math.max(0, Math.min(maxFlatBonus, rawAwardedRounded - computedBasePts));
+  const safeAwardedPts = Math.max(
+    0,
+    Math.min(computedBasePts + computedFlatBonus, rawAwardedRounded)
+  );
 
   // Strip inline base64 data URLs before persisting visual jsonb to Postgres
   const visualToPersist: ProofVisual = {
@@ -915,7 +988,7 @@ export async function publishReceiptRemote(
     title: receipt.visual.title.slice(0, 80),
     subtitle: receipt.visual.subtitle.slice(0, 240),
     snippets: receipt.visual.snippets.slice(0, 12).map((s) => s.slice(0, 160)),
-    accentColor: receipt.visual.accentColor,
+    accentColor: receipt.visual.accentColor.trim(),
   };
 
   const sessionPayload = {
@@ -934,7 +1007,7 @@ export async function publishReceiptRemote(
     base_pts: computedBasePts,
     flat_bonus_pts: computedFlatBonus,
     awarded_pts: safeAwardedPts,
-    verification_multiplier: receipt.verificationMultiplier,
+    verification_multiplier: mult,
     started_fast_bonus: receipt.startedFastBonus,
     coop_verified: receipt.coopVerified,
     coop_partner: receipt.coopPartner ? receipt.coopPartner.slice(0, 60) : null,
@@ -968,6 +1041,12 @@ export async function publishReceiptRemote(
     .single();
 
   if (proofError || !proofData) {
+    // Best-effort rollback so an orphaned focus_sessions row is not left behind.
+    try {
+      await supabase.from('focus_sessions').delete().eq('id', sessionId);
+    } catch {
+      // Preserve the original proof error.
+    }
     return { data: null, error: proofError?.message ?? 'Session saved, but proof failed to save.' };
   }
 
@@ -1012,7 +1091,12 @@ export async function toggleReactionRemote(
     kind,
   });
 
-  if (insertError) return { data: null, error: insertError.message };
+  if (insertError) {
+    if (insertError.code === '23505') {
+      return { data: { active: true }, error: null };
+    }
+    return { data: null, error: insertError.message };
+  }
   return { data: { active: true }, error: null };
 }
 
@@ -1076,6 +1160,9 @@ export async function resolveCapRemote(
   if (!userId) return { data: null, error: 'You must be signed in to resolve a Cap? check.' };
 
   const cleanNote = note.trim().slice(0, 500);
+  if (!cleanNote && !photoPath) {
+    return { data: null, error: 'Add a short note or attach a proof photo to resolve a Cap? check.' };
+  }
   const { data: rpcData, error: rpcError } = await supabase.rpc('resolve_session_cap', {
     p_session_id: sessionId,
     p_note: cleanNote,
@@ -1192,6 +1279,11 @@ export function subscribeToSquad(
 
   const channel: RealtimeChannel = client
     .channel(`vouch-squad-${squadId}`)
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'squads', filter: `id=eq.${squadId}` },
+      emit('squads')
+    )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'focus_sessions', filter: `squad_id=eq.${squadId}` },

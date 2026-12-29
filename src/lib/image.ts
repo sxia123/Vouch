@@ -16,6 +16,7 @@ const DEFAULT_MAX_DIMENSION = 900;
 const DEFAULT_QUALITY = 0.72;
 
 export const MAX_RAW_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+export const MAX_IMAGE_PIXELS = 50_000_000; // 50 MP
 export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/jpeg',
   'image/png',
@@ -30,7 +31,8 @@ const SAFE_DATA_IMAGE_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]
 /**
  * Validates that a photo URL uses only safe schemes: `https://`, local dev
  * (`http://localhost` / `http://127.0.0.1`), or raster base64 data URLs
- * (`jpeg`, `png`, `webp`). Blocks SVG data URLs, `javascript:`, and unknown schemes.
+ * (`jpeg`, `png`, `webp`). Blocks SVG data URLs, embedded credentials,
+ * `javascript:`, and unknown schemes.
  */
 export function isSafePhotoUrl(url?: string): boolean {
   if (typeof url !== 'string') return false;
@@ -40,6 +42,7 @@ export function isSafePhotoUrl(url?: string): boolean {
 
   try {
     const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return false;
     if (parsed.protocol === 'https:') return true;
     if (
       parsed.protocol === 'http:' &&
@@ -126,10 +129,27 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: numb
   });
 }
 
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read compressed proof image.'));
+      }
+    };
+    reader.onerror = () => {
+      reject(new Error('Failed to read compressed proof image.'));
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
 /**
  * Compresses a proof-of-work image client-side using an offscreen `<canvas>`.
  * Resizes proportionally within `maxDimension` (default 900px) and re-encodes
- * as JPEG at `quality` (default 0.72). Rejects non-image files cleanly.
+ * once as JPEG at `quality` (default 0.72). Rejects non-image and oversized files cleanly.
  */
 export async function compressProofImage(
   file: File,
@@ -163,6 +183,12 @@ export async function compressProofImage(
   try {
     const srcWidth = image.naturalWidth || image.width;
     const srcHeight = image.naturalHeight || image.height;
+    if (!Number.isFinite(srcWidth) || !Number.isFinite(srcHeight) || srcWidth <= 0 || srcHeight <= 0) {
+      throw new Error('Image has invalid dimensions.');
+    }
+    if (srcWidth * srcHeight > MAX_IMAGE_PIXELS) {
+      throw new Error('Image dimensions are too large (max 50 megapixels).');
+    }
     const { width, height } = computeTargetSize(srcWidth, srcHeight, maxDimension);
 
     const canvas = document.createElement('canvas');
@@ -179,8 +205,15 @@ export async function compressProofImage(
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(image, 0, 0, width, height);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', quality);
     const blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+    if (blob.type !== 'image/jpeg') {
+      throw new Error('Browser did not encode proof image as JPEG.');
+    }
+
+    const dataUrl = await blobToDataUrl(blob);
+    if (!isSafePhotoUrl(dataUrl)) {
+      throw new Error('Encoded proof image produced an unsupported data URL.');
+    }
 
     return {
       dataUrl,

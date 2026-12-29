@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="vouch-ig" x1="0" y1="64" x2="64" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#feda75"/>
+      <stop offset="28%" stop-color="#fa7e1e"/>
+      <stop offset="56%" stop-color="#d62976"/>
+      <stop offset="82%" stop-color="#962fbf"/>
+      <stop offset="100%" stop-color="#4f5bd5"/>
+    </linearGradient>
+    <linearGradient id="vouch-sheen" x1="8" y1="0" x2="56" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" fill="url(#vouch-ig)"/>
+  <rect x="0" y="0" width="64" height="64" fill="url(#vouch-sheen)"/>
+  <!-- Centered V-check scaled inside the 80% maskable safe zone -->
+  <path
+    d="M19.5 25.5L28.6 41.2C29.1 42.1 30.4 42.2 31.1 41.3L44.8 22.0"
+    stroke="#ffffff"
+    stroke-width="6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="45.5" cy="15.5" r="2.5" fill="#ffffff" fill-opacity="0.9"/>
+</svg>

@@ -428,5 +428,95 @@ describe('format helpers', () => {
     assert.equal(formatTimer(0), '00:00');
     assert.equal(formatTimer(65), '01:05');
     assert.equal(formatTimer(-5), '00:00');
+    assert.equal(formatMinutes(Number.NaN), '0m');
+    assert.equal(formatMinutes(Number.POSITIVE_INFINITY), '0m');
+    assert.equal(formatTimer(Number.NaN), '00:00');
+    assert.equal(formatTimer(Number.NEGATIVE_INFINITY), '00:00');
+  });
+});
+
+describe('scoring edge cases (F09)', () => {
+  it('ignores prototype keys on proofType and falls back to 0.5x finite points', () => {
+    for (const badKey of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+      const result = calculateSessionAward({
+        durationMinutes: 40,
+        todayRawMinutesSoFar: 0,
+        dailyCapMinutes: 360,
+        proofType: badKey as ProofType,
+        startedFastBonus: true,
+        coopVerified: true,
+      });
+
+      assert.equal(result.verificationMultiplier, 0.5);
+      assert.equal(result.basePts, 20);
+      assert.equal(result.ignitionBonusPts, 15);
+      assert.equal(result.coopBonusPts, 2);
+      assert.equal(result.totalAwardedPts, 37);
+      assert.equal(Number.isFinite(result.totalAwardedPts), true);
+    }
+  });
+
+  it('sanitizes NaN and Infinity numeric inputs cleanly', () => {
+    const result = calculateSessionAward({
+      durationMinutes: Number.NaN,
+      todayRawMinutesSoFar: Number.NEGATIVE_INFINITY,
+      dailyCapMinutes: Number.POSITIVE_INFINITY,
+      proofType: 'photo',
+      startedFastBonus: false,
+      coopVerified: false,
+    });
+    assert.equal(result.rawMinutes, 1);
+    assert.equal(result.billableMinutes, 0);
+    assert.equal(result.totalAwardedPts, 0);
+    assert.equal(Number.isFinite(result.totalAwardedPts), true);
+
+    const board = calculateWeeklyLeaderboard(
+      [
+        makeMember({
+          id: 'nan-member',
+          baselineMinutesPerDay: Number.NaN,
+          weekCappedMinutes: Number.NaN,
+          weekBasePts: Number.POSITIVE_INFINITY,
+          weekFlatBonusPts: Number.NaN,
+          daysActiveThisWeek: Number.NaN,
+        }),
+      ],
+      Number.NaN
+    );
+    assert.equal(board[0].baselineFloorMinutes, 60);
+    assert.equal(board[0].totalPts, 0);
+    assert.equal(Number.isFinite(board[0].currentWeekAvgMinutes), true);
+  });
+
+  it('breaks equal-point ties deterministically by capped minutes, active days, username, and id', () => {
+    const base = {
+      baselineMinutesPerDay: 60,
+      weekBasePts: 200,
+      weekFlatBonusPts: 0,
+      weekCappedMinutes: 200, // 40/day -> 0% bonus
+      daysActiveThisWeek: 2, // no consistency bonus
+    };
+    const mCapped = makeMember({ ...base, id: 'z', username: 'zoe', weekCappedMinutes: 250 });
+    const mDays = makeMember({ ...base, id: 'y', username: 'yan', daysActiveThisWeek: 3 });
+    const mUserA = makeMember({ ...base, id: 'b', username: 'amy' });
+    const mId1 = makeMember({ ...base, id: 'a1', username: 'ben' });
+    const mId2 = makeMember({ ...base, id: 'a2', username: 'ben' });
+
+    const order1 = calculateWeeklyLeaderboard([mId2, mUserA, mDays, mCapped, mId1], 5);
+    const order2 = calculateWeeklyLeaderboard([mCapped, mId1, mId2, mUserA, mDays], 5);
+
+    const expected = ['z', 'y', 'b', 'a1', 'a2'];
+    assert.deepEqual(
+      order1.map((e) => e.member.id),
+      expected
+    );
+    assert.deepEqual(
+      order2.map((e) => e.member.id),
+      expected
+    );
+    assert.deepEqual(
+      order1.map((e) => e.rank),
+      [1, 2, 3, 4, 5]
+    );
   });
 });
