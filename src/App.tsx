@@ -17,7 +17,12 @@ import {
   INITIAL_RECEIPTS,
   INITIAL_SQUAD,
 } from './data/seed';
-import { calculateSessionAward, calculateWeeklyLeaderboard } from './lib/scoring';
+import {
+  calculateSessionAward,
+  calculateWeeklyLeaderboard,
+  IGNITION_BONUS_PTS,
+  IGNITION_MIN_MINUTES,
+} from './lib/scoring';
 import {
   type AppMode,
   type AppState,
@@ -626,11 +631,33 @@ export default function App() {
       safeAwardedPts,
       Math.round(receipt.billableMinutes * receipt.verificationMultiplier)
     );
-    const effectiveFlatBonus = Math.max(0, safeAwardedPts - effectiveBasePts);
+    const canEarnIgnition =
+      startedFastBonus &&
+      receipt.billableMinutes > 0 &&
+      receipt.durationMinutes >= IGNITION_MIN_MINUTES;
+    const maxFlatBonus =
+      receipt.billableMinutes > 0
+        ? (canEarnIgnition
+            ? Math.round(IGNITION_BONUS_PTS * receipt.verificationMultiplier)
+            : 0) + (receipt.coopVerified ? Math.round(effectiveBasePts * 0.1) : 0)
+        : 0;
+    const effectiveFlatBonus = Math.min(
+      maxFlatBonus,
+      Math.max(0, safeAwardedPts - effectiveBasePts)
+    );
+    const effectiveAwardedPts = effectiveBasePts + effectiveFlatBonus;
+    const safeReceipt: Receipt =
+      effectiveAwardedPts === receipt.awardedPts && canEarnIgnition === receipt.startedFastBonus
+        ? receipt
+        : {
+            ...receipt,
+            awardedPts: effectiveAwardedPts,
+            startedFastBonus: canEarnIgnition,
+          };
     const dayIdx = mode === 'live' ? getTodayWeekdayIndex() : 4;
     updateState((prev) => ({
       ...prev,
-      receipts: [receipt, ...prev.receipts],
+      receipts: [safeReceipt, ...prev.receipts],
       members: prev.members.map((m) => {
         if (m.id !== currentUser.id) return m;
         const nextDaily = [...m.dailyHistory];
@@ -657,17 +684,17 @@ export default function App() {
           id: makeLocalId('a'),
           actorId: currentUser.id,
           type: 'verified',
-          text: `posted a ${receipt.subject} receipt (+${safeAwardedPts} pts).`,
+          text: `posted a ${safeReceipt.subject} receipt (+${effectiveAwardedPts} pts).`,
           timeLabel: 'now',
           bucket: 'Today',
-          receiptId: receipt.id,
+          receiptId: safeReceipt.id,
         },
         ...prev.activities,
       ],
     }));
     setActiveTab('home');
     triggerConfetti();
-    showToast(`Vouch receipt posted! +${safeAwardedPts} pts for your squad.`);
+    showToast(`Vouch receipt posted! +${effectiveAwardedPts} pts for your squad.`);
 
     if (isCloudLive && cloudSquadId) {
       void (async () => {
@@ -697,13 +724,13 @@ export default function App() {
             durationMinutes: receipt.durationMinutes,
             billableMinutes: receipt.billableMinutes,
             wasCapped: receipt.wasCapped,
-            awardedPts: safeAwardedPts,
+            awardedPts: effectiveAwardedPts,
             basePts: effectiveBasePts,
             flatBonusPts: effectiveFlatBonus,
             proofType: receipt.proofType,
             verificationMultiplier: receipt.verificationMultiplier,
             aiFeedback: receipt.aiFeedback,
-            startedFastBonus: startedFastBonus && receipt.billableMinutes > 0,
+            startedFastBonus: canEarnIgnition,
             coopVerified: receipt.coopVerified,
             coopPartner: receipt.coopPartner,
             visual: receipt.visual,

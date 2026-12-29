@@ -393,7 +393,7 @@ begin
 
   v_max_flat := case
     when new.billable_minutes > 0 then
-      (case when new.started_fast_bonus then round(30 * new.verification_multiplier)::integer else 0 end)
+      (case when new.started_fast_bonus and new.active_minutes >= 10 then round(30 * new.verification_multiplier)::integer else 0 end)
       + (case when new.coop_verified then round(v_expected_base * 0.1)::integer else 0 end)
     else 0
   end;
@@ -737,6 +737,7 @@ as $$
 declare
   v_user_id uuid := auth.uid();
   v_squad_id uuid;
+  v_active_minutes integer;
   v_billable_minutes integer;
   v_started_fast_bonus boolean;
   v_coop_verified boolean;
@@ -757,8 +758,8 @@ begin
       using errcode = '22023';
   end if;
 
-  select fs.squad_id, fs.billable_minutes, fs.started_fast_bonus, fs.coop_verified
-    into v_squad_id, v_billable_minutes, v_started_fast_bonus, v_coop_verified
+  select fs.squad_id, fs.active_minutes, fs.billable_minutes, fs.started_fast_bonus, fs.coop_verified
+    into v_squad_id, v_active_minutes, v_billable_minutes, v_started_fast_bonus, v_coop_verified
   from public.focus_sessions fs
   where fs.id = p_session_id
     and fs.user_id = v_user_id;
@@ -811,7 +812,7 @@ begin
   v_new_base_pts := v_billable_minutes;
   v_new_flat_bonus_pts := case
     when v_billable_minutes > 0 then
-      (case when v_started_fast_bonus then 30 else 0 end)
+      (case when v_started_fast_bonus and v_active_minutes >= 10 then 30 else 0 end)
       + (case when v_coop_verified then round(v_billable_minutes * 0.1)::integer else 0 end)
     else 0
   end;

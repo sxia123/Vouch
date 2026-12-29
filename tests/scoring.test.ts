@@ -6,6 +6,7 @@ import {
   CONSISTENCY_MIN_DAYS,
   FAST_START_WINDOW_MS,
   IGNITION_BONUS_PTS,
+  IGNITION_MIN_MINUTES,
   MAX_IMPROVEMENT_BONUS,
   calculateSessionAward,
   calculateWeeklyLeaderboard,
@@ -42,6 +43,7 @@ describe('scoring constants', () => {
     assert.equal(BASELINE_FLOOR_MINUTES, 60);
     assert.equal(MAX_IMPROVEMENT_BONUS, 0.25);
     assert.equal(IGNITION_BONUS_PTS, 30);
+    assert.equal(IGNITION_MIN_MINUTES, 10);
     assert.equal(FAST_START_WINDOW_MS, 5 * 60 * 1000);
     assert.equal(CONSISTENCY_BONUS_PTS, 40);
     assert.equal(CONSISTENCY_MIN_DAYS, 4);
@@ -196,7 +198,67 @@ describe('calculateSessionAward', () => {
     }
   });
 
-  it('adds Ignition +30 bonus when started fast with billable minutes', () => {
+  it('adds Ignition +30 bonus only for 10+ minute sessions with billable minutes', () => {
+    for (const shortMins of [1, 9]) {
+      const shortVerified = calculateSessionAward({
+        durationMinutes: shortMins,
+        todayRawMinutesSoFar: 0,
+        dailyCapMinutes: 360,
+        proofType: 'ai_quiz',
+        startedFastBonus: true,
+        coopVerified: false,
+      });
+      assert.equal(shortVerified.ignitionBonusPts, 0);
+      assert.equal(shortVerified.totalAwardedPts, shortMins);
+
+      const shortHonor = calculateSessionAward({
+        durationMinutes: shortMins,
+        todayRawMinutesSoFar: 0,
+        dailyCapMinutes: 360,
+        proofType: 'honor_only',
+        startedFastBonus: true,
+        coopVerified: false,
+      });
+      assert.equal(shortHonor.ignitionBonusPts, 0);
+      assert.equal(shortHonor.totalAwardedPts, Math.round(shortMins * 0.5));
+    }
+
+    const tenVerified = calculateSessionAward({
+      durationMinutes: 10,
+      todayRawMinutesSoFar: 0,
+      dailyCapMinutes: 360,
+      proofType: 'ai_quiz',
+      startedFastBonus: true,
+      coopVerified: false,
+    });
+    assert.equal(tenVerified.basePts, 10);
+    assert.equal(tenVerified.ignitionBonusPts, 30);
+    assert.equal(tenVerified.totalAwardedPts, 40);
+
+    const tenHonor = calculateSessionAward({
+      durationMinutes: 10,
+      todayRawMinutesSoFar: 0,
+      dailyCapMinutes: 360,
+      proofType: 'honor_only',
+      startedFastBonus: true,
+      coopVerified: false,
+    });
+    assert.equal(tenHonor.basePts, 5);
+    assert.equal(tenHonor.ignitionBonusPts, 15);
+    assert.equal(tenHonor.totalAwardedPts, 20);
+
+    const tenCapped = calculateSessionAward({
+      durationMinutes: 10,
+      todayRawMinutesSoFar: 360,
+      dailyCapMinutes: 360,
+      proofType: 'photo',
+      startedFastBonus: true,
+      coopVerified: false,
+    });
+    assert.equal(tenCapped.billableMinutes, 0);
+    assert.equal(tenCapped.ignitionBonusPts, 0);
+    assert.equal(tenCapped.totalAwardedPts, 0);
+
     const result = calculateSessionAward({
       durationMinutes: 25,
       todayRawMinutesSoFar: 0,

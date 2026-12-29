@@ -11,6 +11,7 @@ import type {
   VisualStyle,
 } from '../types';
 import { isSafePhotoUrl } from './image';
+import { IGNITION_MIN_MINUTES } from './scoring';
 import {
   AVATAR_GRADIENTS,
   generateInviteCode,
@@ -967,9 +968,11 @@ export async function publishReceiptRemote(
     receipt.basePts !== undefined
       ? Math.max(0, Math.min(expectedBasePts, Math.round(toFiniteNonNeg(receipt.basePts, expectedBasePts))))
       : expectedBasePts;
+  const canEarnFastBonus =
+    receipt.startedFastBonus && activeMinutes >= IGNITION_MIN_MINUTES && billableMinutes > 0;
   const maxFlatBonus =
     billableMinutes > 0
-      ? (receipt.startedFastBonus ? Math.round(30 * mult) : 0) +
+      ? (canEarnFastBonus ? Math.round(30 * mult) : 0) +
         (receipt.coopVerified ? Math.round(computedBasePts * 0.1) : 0)
       : 0;
   const rawAwardedRounded = Math.round(toFiniteNonNeg(receipt.awardedPts, computedBasePts));
@@ -1008,7 +1011,7 @@ export async function publishReceiptRemote(
     flat_bonus_pts: computedFlatBonus,
     awarded_pts: safeAwardedPts,
     verification_multiplier: mult,
-    started_fast_bonus: receipt.startedFastBonus,
+    started_fast_bonus: canEarnFastBonus,
     coop_verified: receipt.coopVerified,
     coop_partner: receipt.coopPartner ? receipt.coopPartner.slice(0, 60) : null,
     visual: visualToPersist,

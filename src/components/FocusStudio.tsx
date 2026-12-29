@@ -22,6 +22,7 @@ import {
   formatMinutes,
   formatTimer,
   IGNITION_BONUS_PTS,
+  IGNITION_MIN_MINUTES,
 } from '../lib/scoring';
 import { getRecallQuiz, verifyRecapLocally } from '../lib/verify';
 import {
@@ -685,7 +686,8 @@ export function FocusStudio({
                 <p className="text-secondary mt-0.5 text-[11px] leading-[1.55] tabular-nums">
                   {fastStartEligible ? (
                     <>
-                      Start within 5 min of opening or planning for{' '}
+                      Start within 5 min of opening or planning and focus {IGNITION_MIN_MINUTES}+
+                      min for{' '}
                       <span className="text-primary font-mono font-semibold">
                         +{IGNITION_BONUS_PTS} PTS
                       </span>{' '}
@@ -1352,6 +1354,11 @@ export function FocusStudio({
                 {awardPreview.basePts} base
                 {awardPreview.ignitionBonusPts > 0 ? ` + ${awardPreview.ignitionBonusPts} ign` : ''}
                 {awardPreview.coopBonusPts > 0 ? ` + ${awardPreview.coopBonusPts} coop` : ''}
+                {startedFastBonus &&
+                elapsedMinutes < IGNITION_MIN_MINUTES &&
+                awardPreview.billableMinutes > 0
+                  ? ` · ign needs ${IGNITION_MIN_MINUTES}m+`
+                  : ''}
                 {verifiedAwardPreview
                   ? ` · 0.5× (verify for +${verifiedAwardPreview.totalAwardedPts})`
                   : previewProofType === 'honor_only'
