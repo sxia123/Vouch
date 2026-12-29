@@ -245,4 +245,64 @@ describe('POST /api/verify', () => {
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
   });
+
+  it('retries once on transient Gemini 503 before falling back to heuristic', async () => {
+    const originalKey = process.env.GEMINI_API_KEY;
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+
+    process.env.GEMINI_API_KEY = 'test-key';
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response('temporary outage', { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      verified: false,
+                      confidence: 0.99,
+                      feedback: 'Please connect this back to your study goal.',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      const res = await POST(
+        makeRequest(
+          'http://localhost:5173/api/verify',
+          {
+            mode: 'verify_recap',
+            subject: 'Econ 201',
+            recap: 'My favorite cologne lasts eight hours and smells like pineapple and birch.',
+          },
+          { headers: { 'x-forwarded-for': '198.51.100.55' } }
+        )
+      );
+      assert.equal(res.status, 200);
+      assert.equal(calls, 2);
+      const json = (await res.json()) as { verified: boolean; source: string; feedback: string };
+      assert.equal(json.verified, false);
+      assert.equal(json.source, 'gemini');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = originalKey;
+      }
+    }
+  });
 });

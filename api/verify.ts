@@ -68,6 +68,8 @@ interface GeminiCandidateResponse {
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const SAFE_MODEL_RE = /^[a-zA-Z0-9._-]+$/;
 const GEMINI_TIMEOUT_MS = 8000;
+const GEMINI_RETRY_MIN_BUDGET_MS = 2000;
+const GEMINI_RETRY_DELAY_MS = 150;
 const MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
@@ -340,64 +342,89 @@ async function callGeminiJson(
   }
 
   const endpoint = getGeminiEndpoint();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-
-  try {
-    const generationConfig: Record<string, unknown> = {
-      responseMimeType: 'application/json',
-      temperature,
-      maxOutputTokens,
-    };
-    if (responseSchema) {
-      generationConfig.responseSchema = responseSchema;
-    }
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: prompt }],
-          },
-        ],
-        generationConfig,
-      }),
-    });
-
-    if (!response.ok) {
-      console.warn(
-        `[verify] Gemini request failed (${response.status}) for ${endpoint}; using heuristic fallback.`
-      );
-      return null;
-    }
-
-    const data = (await response.json()) as GeminiCandidateResponse;
-    const parts = data.candidates?.[0]?.content?.parts ?? [];
-    const text = parts
-      .filter((part) => !part.thought && typeof part.text === 'string')
-      .map((part) => part.text)
-      .join('')
-      .trim();
-    if (!text) {
-      console.warn('[verify] Gemini returned empty content; using heuristic fallback.');
-      return null;
-    }
-
-    return parseJsonText(text);
-  } catch (err) {
-    const reason = err instanceof Error ? err.name : 'unknown_error';
-    console.warn(`[verify] Gemini call error (${reason}); using heuristic fallback.`);
-    return null;
-  } finally {
-    clearTimeout(timeoutId);
+  const startedAt = Date.now();
+  const generationConfig: Record<string, unknown> = {
+    responseMimeType: 'application/json',
+    temperature,
+    maxOutputTokens,
+  };
+  if (responseSchema) {
+    generationConfig.responseSchema = responseSchema;
   }
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: prompt }],
+      },
+    ],
+    generationConfig,
+  });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const remainingMs = GEMINI_TIMEOUT_MS - (Date.now() - startedAt);
+    if (remainingMs <= 0) break;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), remainingMs);
+    let retryable = false;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: requestBody,
+      });
+
+      if (!response.ok) {
+        retryable = response.status === 429 || response.status >= 500;
+        console.warn(
+          `[verify] Gemini request failed (${response.status}) for ${endpoint}; ${
+            retryable && attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+          }`
+        );
+      } else {
+        const data = (await response.json()) as GeminiCandidateResponse;
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        const text = parts
+          .filter((part) => !part.thought && typeof part.text === 'string')
+          .map((part) => part.text)
+          .join('')
+          .trim();
+        if (!text) {
+          retryable = true;
+          console.warn(
+            `[verify] Gemini returned empty content; ${
+              attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+            }`
+          );
+        } else {
+          return parseJsonText(text);
+        }
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.name : 'unknown_error';
+      retryable = !controller.signal.aborted && reason !== 'AbortError';
+      console.warn(
+        `[verify] Gemini call error (${reason}); ${
+          retryable && attempt === 0 ? 'retrying once.' : 'using heuristic fallback.'
+        }`
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!retryable || attempt === 1) break;
+    const budgetAfterFail = GEMINI_TIMEOUT_MS - (Date.now() - startedAt);
+    if (budgetAfterFail < GEMINI_RETRY_MIN_BUDGET_MS) break;
+    await new Promise((resolve) => setTimeout(resolve, GEMINI_RETRY_DELAY_MS));
+  }
+
+  return null;
 }
 
 function heuristicVerifyRecap(text: string): VerifyRecapResponse {
