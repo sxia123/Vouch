@@ -173,6 +173,16 @@ begin
       using errcode = '23503';
   end if;
 
+  -- Allow idempotent ON CONFLICT DO NOTHING inserts for existing members even when full.
+  if exists (
+    select 1
+    from public.squad_members sm
+    where sm.squad_id = new.squad_id
+      and sm.user_id = new.user_id
+  ) then
+    return new;
+  end if;
+
   select count(*)
     into v_current_count
   from public.squad_members sm
@@ -233,7 +243,40 @@ create trigger trg_guard_squad_member_update
   before update on public.squad_members
   for each row execute function public.guard_squad_member_update();
 
--- Prevent score forging, cap bypass, and future-dated sessions
+-- Prevent direct client edits to server-managed streak & comeback baseline fields
+create or replace function public.guard_profile_protected_columns()
+returns trigger
+language plpgsql
+as $$
+begin
+  if coalesce(auth.role(), '') = 'authenticated' then
+    if tg_op = 'INSERT' then
+      if new.streak_days <> 0 or new.baseline_minutes_per_day <> 90 then
+        raise exception 'streak_days and baseline_minutes_per_day cannot be set directly by clients'
+          using errcode = '42501';
+      end if;
+    elsif tg_op = 'UPDATE' then
+      if new.streak_days is distinct from old.streak_days then
+        raise exception 'streak_days cannot be modified directly by clients'
+          using errcode = '42501';
+      end if;
+      if new.baseline_minutes_per_day is distinct from old.baseline_minutes_per_day then
+        raise exception 'baseline_minutes_per_day cannot be modified directly by clients'
+          using errcode = '42501';
+      end if;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_profile_protected_columns on public.profiles;
+create trigger trg_guard_profile_protected_columns
+  before insert or update on public.profiles
+  for each row execute function public.guard_profile_protected_columns();
+
+-- Prevent score forging, cap bypass, identity reassignment, and future-dated sessions
 create or replace function public.validate_focus_session_integrity()
 returns trigger
 language plpgsql
@@ -242,8 +285,19 @@ set search_path = public
 as $$
 declare
   v_daily_cap integer;
-  v_max_awarded integer;
+  v_expected_base integer;
+  v_max_flat integer;
+  v_session_day date;
+  v_existing_billable integer;
+  v_elapsed_minutes numeric;
 begin
+  if tg_op = 'UPDATE' then
+    if new.user_id <> old.user_id or new.squad_id <> old.squad_id then
+      raise exception 'Cannot reassign focus session user_id or squad_id'
+        using errcode = '42501';
+    end if;
+  end if;
+
   select s.daily_cap_minutes
     into v_daily_cap
   from public.squads s
@@ -267,8 +321,8 @@ begin
       using errcode = '22023';
   end if;
 
-  if new.verification_multiplier < 0 or new.verification_multiplier > 1 then
-    raise exception 'verification_multiplier must be between 0 and 1'
+  if new.verification_multiplier not in (0.00, 0.50, 1.00) then
+    raise exception 'verification_multiplier must be 0.00, 0.50, or 1.00'
       using errcode = '22023';
   end if;
 
@@ -287,14 +341,71 @@ begin
       using errcode = '22023';
   end if;
 
-  v_max_awarded := ceil(new.billable_minutes * 1.1)::integer + 60;
-  if new.awarded_pts < 0 or new.awarded_pts > v_max_awarded then
-    raise exception 'awarded_pts (%) exceeds maximum allowed (%)', new.awarded_pts, v_max_awarded
+  if new.ended_at is not null then
+    v_elapsed_minutes := extract(epoch from (new.ended_at - new.started_at)) / 60.0;
+    if v_elapsed_minutes + 5 < new.active_minutes then
+      raise exception 'active_minutes (%) exceeds session elapsed window (% min)',
+        new.active_minutes, round(v_elapsed_minutes)::integer
+        using errcode = '22023';
+    end if;
+    if tg_op = 'UPDATE'
+       and (new.started_at is distinct from old.started_at or new.ended_at is distinct from old.ended_at)
+       and v_elapsed_minutes > new.active_minutes + 5 then
+      raise exception 'Updated session window (% min) cannot exceed active_minutes (%) plus 5m slack',
+        round(v_elapsed_minutes)::integer, new.active_minutes
+        using errcode = '22023';
+    end if;
+    if v_elapsed_minutes > new.active_minutes + 180 then
+      raise exception 'Session window (% min) exceeds active_minutes (%) plus pause slack',
+        round(v_elapsed_minutes)::integer, new.active_minutes
+        using errcode = '22023';
+    end if;
+  end if;
+
+  if new.status = 'completed' then
+    v_session_day := timezone('utc', coalesce(new.ended_at, new.started_at))::date;
+    -- Serialize cumulative daily-cap checks per (squad, user, UTC day).
+    perform pg_advisory_xact_lock(
+      hashtext(new.squad_id::text || ':' || new.user_id::text || ':' || v_session_day::text)
+    );
+
+    select coalesce(sum(fs.billable_minutes), 0)::integer
+      into v_existing_billable
+    from public.focus_sessions fs
+    where fs.squad_id = new.squad_id
+      and fs.user_id = new.user_id
+      and fs.status = 'completed'
+      and fs.id is distinct from new.id
+      and timezone('utc', coalesce(fs.ended_at, fs.started_at))::date = v_session_day;
+
+    if v_existing_billable + new.billable_minutes > v_daily_cap then
+      raise exception 'Daily billable_minutes cap exceeded (% existing + % new > % cap)',
+        v_existing_billable, new.billable_minutes, v_daily_cap
+        using errcode = '22023';
+    end if;
+  end if;
+
+  v_expected_base := round(new.billable_minutes * new.verification_multiplier)::integer;
+  if new.base_pts < 0 or new.base_pts > v_expected_base then
+    raise exception 'base_pts (%) cannot exceed expected base (%)', new.base_pts, v_expected_base
       using errcode = '22023';
   end if;
 
-  if new.base_pts > new.billable_minutes then
-    raise exception 'base_pts (%) cannot exceed billable_minutes (%)', new.base_pts, new.billable_minutes
+  v_max_flat := case
+    when new.billable_minutes > 0 then
+      (case when new.started_fast_bonus then round(30 * new.verification_multiplier)::integer else 0 end)
+      + (case when new.coop_verified then round(v_expected_base * 0.1)::integer else 0 end)
+    else 0
+  end;
+
+  if new.flat_bonus_pts < 0 or new.flat_bonus_pts > v_max_flat then
+    raise exception 'flat_bonus_pts (%) must be between 0 and %', new.flat_bonus_pts, v_max_flat
+      using errcode = '22023';
+  end if;
+
+  if new.awarded_pts < 0 or new.awarded_pts > (new.base_pts + new.flat_bonus_pts) then
+    raise exception 'awarded_pts (%) exceeds base_pts + flat_bonus_pts (%)',
+      new.awarded_pts, (new.base_pts + new.flat_bonus_pts)
       using errcode = '22023';
   end if;
 
@@ -626,6 +737,12 @@ as $$
 declare
   v_user_id uuid := auth.uid();
   v_squad_id uuid;
+  v_billable_minutes integer;
+  v_started_fast_bonus boolean;
+  v_coop_verified boolean;
+  v_new_base_pts integer;
+  v_new_flat_bonus_pts integer;
+  v_new_awarded_pts integer;
   v_note text := left(trim(coalesce(p_note, '')), 500);
   v_feedback text;
   v_comment_id uuid;
@@ -635,8 +752,13 @@ begin
     raise exception 'Authentication required' using errcode = '42501';
   end if;
 
-  select fs.squad_id
-    into v_squad_id
+  if v_note = '' and p_photo_path is null then
+    raise exception 'Provide a note or proof photo to resolve a Cap? check'
+      using errcode = '22023';
+  end if;
+
+  select fs.squad_id, fs.billable_minutes, fs.started_fast_bonus, fs.coop_verified
+    into v_squad_id, v_billable_minutes, v_started_fast_bonus, v_coop_verified
   from public.focus_sessions fs
   where fs.id = p_session_id
     and fs.user_id = v_user_id;
@@ -659,16 +781,48 @@ begin
     else 'Cap? resolved with extra proof.'
   end;
 
-  update public.proofs
+  insert into public.proofs (
+    session_id,
+    proof_type,
+    recap_text,
+    photo_path,
+    ai_verified,
+    ai_feedback
+  )
+  values (
+    p_session_id,
+    case when p_photo_path is not null then 'photo' else 'ai_recap' end,
+    left(v_note, 1000),
+    p_photo_path,
+    true,
+    left(v_feedback, 500)
+  )
+  on conflict (session_id) do update
   set
     ai_verified = true,
     ai_feedback = left(v_feedback, 500),
-    photo_path = coalesce(p_photo_path, photo_path),
-    proof_type = case when p_photo_path is not null then 'photo' else proof_type end
-  where session_id = p_session_id;
+    photo_path = coalesce(excluded.photo_path, public.proofs.photo_path),
+    proof_type = case
+      when excluded.photo_path is not null then 'photo'
+      when public.proofs.proof_type = 'honor_only' then 'ai_recap'
+      else public.proofs.proof_type
+    end;
+
+  v_new_base_pts := v_billable_minutes;
+  v_new_flat_bonus_pts := case
+    when v_billable_minutes > 0 then
+      (case when v_started_fast_bonus then 30 else 0 end)
+      + (case when v_coop_verified then round(v_billable_minutes * 0.1)::integer else 0 end)
+    else 0
+  end;
+  v_new_awarded_pts := v_new_base_pts + v_new_flat_bonus_pts;
 
   update public.focus_sessions
-  set verification_multiplier = 1.00
+  set
+    verification_multiplier = 1.00,
+    base_pts = v_new_base_pts,
+    flat_bonus_pts = v_new_flat_bonus_pts,
+    awarded_pts = v_new_awarded_pts
   where id = p_session_id
     and user_id = v_user_id;
 
@@ -685,7 +839,11 @@ begin
   return jsonb_build_object(
     'resolved', true,
     'comment_id', v_comment_id,
-    'comment_created_at', v_comment_created_at
+    'comment_created_at', v_comment_created_at,
+    'verification_multiplier', 1.00,
+    'base_pts', v_new_base_pts,
+    'flat_bonus_pts', v_new_flat_bonus_pts,
+    'awarded_pts', v_new_awarded_pts
   );
 end;
 $$;
@@ -900,6 +1058,10 @@ create policy proof_photos_select_squad on storage.objects
   for select to authenticated
   using (
     bucket_id = 'proof-photos'
+    and array_length(storage.foldername(name), 1) = 2
+    and name !~ '\.\.'
+    and name !~ '\\'
+    and name !~ '^/'
     and public.is_squad_member(public.try_cast_uuid((storage.foldername(name))[1]))
   );
 
@@ -908,6 +1070,10 @@ create policy proof_photos_insert_owner on storage.objects
   for insert to authenticated
   with check (
     bucket_id = 'proof-photos'
+    and array_length(storage.foldername(name), 1) = 2
+    and name !~ '\.\.'
+    and name !~ '\\'
+    and name !~ '^/'
     and public.is_squad_member(public.try_cast_uuid((storage.foldername(name))[1]))
     and (storage.foldername(name))[2] = auth.uid()::text
   );
@@ -917,11 +1083,19 @@ create policy proof_photos_update_owner on storage.objects
   for update to authenticated
   using (
     bucket_id = 'proof-photos'
+    and array_length(storage.foldername(name), 1) = 2
+    and name !~ '\.\.'
+    and name !~ '\\'
+    and name !~ '^/'
     and public.is_squad_member(public.try_cast_uuid((storage.foldername(name))[1]))
     and (storage.foldername(name))[2] = auth.uid()::text
   )
   with check (
     bucket_id = 'proof-photos'
+    and array_length(storage.foldername(name), 1) = 2
+    and name !~ '\.\.'
+    and name !~ '\\'
+    and name !~ '^/'
     and public.is_squad_member(public.try_cast_uuid((storage.foldername(name))[1]))
     and (storage.foldername(name))[2] = auth.uid()::text
   );
@@ -931,6 +1105,10 @@ create policy proof_photos_delete_owner on storage.objects
   for delete to authenticated
   using (
     bucket_id = 'proof-photos'
+    and array_length(storage.foldername(name), 1) = 2
+    and name !~ '\.\.'
+    and name !~ '\\'
+    and name !~ '^/'
     and public.is_squad_member(public.try_cast_uuid((storage.foldername(name))[1]))
     and (storage.foldername(name))[2] = auth.uid()::text
   );
@@ -943,6 +1121,7 @@ do $$
 declare
   v_table text;
   v_tables text[] := array[
+    'squads',
     'profiles',
     'squad_members',
     'focus_sessions',

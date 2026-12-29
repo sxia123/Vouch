@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "test": "node --test tests/scoring.test.ts tests/storage.test.ts tests/verify.test.ts tests/api-verify.test.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.api.json --noEmit"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",

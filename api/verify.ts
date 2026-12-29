@@ -142,6 +142,16 @@ function checkRateLimit(ip: string, now = Date.now()): { allowed: boolean; retry
   return { allowed: true, retryAfterSec: 0 };
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '[::1]' ||
+    normalized === '::1'
+  );
+}
+
 function isAllowedOrigin(request: Request): boolean {
   const originHeader = request.headers.get('origin');
   if (!originHeader) return true;
@@ -157,22 +167,27 @@ function isAllowedOrigin(request: Request): boolean {
     return false;
   }
 
-  const hostname = originUrl.hostname.toLowerCase();
-  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1') {
-    return true;
-  }
-
+  let requestUrl: URL | null = null;
   try {
-    const requestUrl = new URL(request.url);
-    if (originUrl.origin === requestUrl.origin) {
-      return true;
-    }
+    requestUrl = new URL(request.url);
   } catch {
-    // Fall through to forwarded host check.
+    requestUrl = null;
   }
 
   const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
   const hostHeader = (forwardedHost || request.headers.get('host') || '').trim().toLowerCase();
+  const requestHost =
+    requestUrl?.hostname.toLowerCase() || hostHeader.replace(/:\d+$/, '');
+
+  // Allow loopback origins only when the request itself targets a loopback host.
+  if (isLoopbackHost(originUrl.hostname)) {
+    return Boolean(requestHost && isLoopbackHost(requestHost));
+  }
+
+  if (requestUrl && originUrl.origin === requestUrl.origin) {
+    return true;
+  }
+
   return hostHeader.length > 0 && originUrl.host.toLowerCase() === hostHeader;
 }
 
@@ -250,6 +265,31 @@ const QUIZ_BANK: Record<string, Omit<RecallQuizResponse, 'source'>> = {
     explanation: 'T = 2*pi*sqrt(L/g), so period scales with the square root of length.',
   },
 };
+
+const QUIZ_BANK_MAP = new Map<string, Omit<RecallQuizResponse, 'source'>>(
+  Object.entries(QUIZ_BANK).map(([key, quiz]) => [key.toLowerCase(), quiz])
+);
+
+const RECAP_STOPWORDS = new Set([
+  'about', 'all', 'also', 'and', 'any', 'are', 'been', 'being', 'bit', 'but',
+  'can', 'could', 'did', 'does', 'doing', 'for', 'from', 'get', 'got', 'had',
+  'has', 'have', 'here', 'how', 'into', 'its', 'just', 'lot', 'lots', 'many',
+  'more', 'much', 'not', 'off', 'onto', 'our', 'out', 'over', 'pretty', 'really',
+  'should', 'some', 'stuff', 'than', 'that', 'the', 'their', 'then', 'there',
+  'thing', 'things', 'this', 'today', 'very', 'was', 'were', 'what', 'when',
+  'where', 'which', 'while', 'who', 'why', 'will', 'with', 'would', 'you', 'your',
+]);
+
+function countDistinctMeaningfulWords(text: string): number {
+  const tokens = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const meaningful = new Set<string>();
+  for (const token of tokens) {
+    if (token.length >= 3 && !RECAP_STOPWORDS.has(token)) {
+      meaningful.add(token);
+    }
+  }
+  return meaningful.size;
+}
 
 function getGeminiApiKey(): string | undefined {
   const runtime = globalThis as {
@@ -361,7 +401,8 @@ async function callGeminiJson(
 }
 
 function heuristicVerifyRecap(text: string): VerifyRecapResponse {
-  if (text.length < 18) {
+  const cleaned = text.trim();
+  if (cleaned.length < 18) {
     return {
       verified: false,
       confidence: 0.25,
@@ -370,11 +411,12 @@ function heuristicVerifyRecap(text: string): VerifyRecapResponse {
     };
   }
 
-  const wordCount = text.split(/\s+/).filter(Boolean).length;
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  const distinctMeaningful = countDistinctMeaningfulWords(cleaned);
   const hasGenericOnly =
-    /^(studied|worked|did homework|reviewed notes|reviewed|finished|reading)\.?$/i.test(text);
+    /^(studied|worked|did homework|reviewed notes|reviewed|finished|reading)\.?$/i.test(cleaned);
 
-  const verified = !hasGenericOnly && wordCount >= 5;
+  const verified = !hasGenericOnly && wordCount >= 5 && distinctMeaningful >= 4;
   return {
     verified,
     confidence: verified ? Math.min(0.95, Number((0.55 + wordCount * 0.02).toFixed(2))) : 0.35,
@@ -455,7 +497,8 @@ async function handleVerifyRecap(body: VerifyRecapRequest): Promise<Response> {
 }
 
 function heuristicGenerateQuiz(subject: string): RecallQuizResponse {
-  const bankQuiz = QUIZ_BANK[subject];
+  const label = subject.trim() || 'your subject';
+  const bankQuiz = QUIZ_BANK_MAP.get(label.toLowerCase());
   if (bankQuiz) {
     return {
       ...bankQuiz,
@@ -463,7 +506,6 @@ function heuristicGenerateQuiz(subject: string): RecallQuizResponse {
     };
   }
 
-  const label = subject || 'your subject';
   return {
     question: `Quick check: what makes a "${label}" study session count as active recall?`,
     options: [
@@ -497,7 +539,11 @@ function isValidQuizPayload(value: unknown): value is {
     return false;
   }
   if (!Array.isArray(record.options) || record.options.length !== 4) return false;
-  return record.options.every((opt) => typeof opt === 'string' && opt.trim().length > 0);
+  const normalizedOptions = record.options.map((opt) =>
+    typeof opt === 'string' ? opt.trim().toLowerCase() : ''
+  );
+  if (normalizedOptions.some((opt) => opt.length === 0)) return false;
+  return new Set(normalizedOptions).size === 4;
 }
 
 async function handleGenerateQuiz(body: GenerateQuizRequest): Promise<Response> {
@@ -560,25 +606,21 @@ function heuristicShrinkTask(goal: string): ShrinkTaskResponse {
 
   const lower = trimmed.toLowerCase();
   let firstStep: string;
-  if (lower.includes('essay') || lower.includes('paper') || lower.includes('write')) {
+  if (/\b(essay|paper|write)\b/.test(lower)) {
     firstStep = 'Create the doc, add 3 rough bullet headings, and type one messy opening sentence.';
-  } else if (
-    lower.includes('problem') ||
-    lower.includes('pset') ||
-    lower.includes('math') ||
-    lower.includes('lab')
-  ) {
+  } else if (/\b(problem|problems|pset|math|lab)\b/.test(lower)) {
     firstStep = 'Copy just Problem #1 onto paper and underline what variables you are given.';
-  } else if (lower.includes('read') || lower.includes('chapter') || lower.includes('lecture')) {
+  } else if (/\b(read|chapter|lecture)\b/.test(lower)) {
     firstStep = 'Skim the section headings and write 1 question you expect the chapter to answer.';
-  } else if (lower.includes('code') || lower.includes('project') || lower.includes('bug')) {
+  } else if (/\b(code|project|bug)\b/.test(lower)) {
     firstStep = 'Open the single target file, reproduce the output once, and add one TODO comment.';
   } else {
-    firstStep = `Set a 2-minute timer and finish just the very first bullet of "${trimmed}".`;
+    const snippet = trimmed.length > 130 ? `${trimmed.slice(0, 127)}...` : trimmed;
+    firstStep = `Set a 2-minute timer and finish just the very first bullet of "${snippet}".`;
   }
 
   return {
-    firstStep,
+    firstStep: firstStep.slice(0, 200),
     source: 'heuristic',
   };
 }

@@ -41,9 +41,19 @@ export function getTodayWeekdayIndex(): number {
 
 export function generateInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const length = 4;
   let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)];
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    // 32 chars divides 256 evenly so byte % 32 is unbiased.
+    const bytes = new Uint8Array(length);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < length; i++) {
+      suffix += chars[bytes[i] % chars.length];
+    }
+  } else {
+    for (let i = 0; i < length; i++) {
+      suffix += chars[Math.floor(Math.random() * chars.length)];
+    }
   }
   return `VOUCH-${suffix}`;
 }
@@ -66,9 +76,10 @@ export function loadLiveState(): AppState | null {
   return null;
 }
 
+const SAFE_HEX_COLOR_RE =
+  /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const SAFE_LINEAR_GRADIENT_RE =
-  /^linear-gradient\(\s*(?:\d{1,3}(?:\.\d+)?deg|to\s+(?:top|bottom|left|right)(?:\s+(?:top|bottom|left|right))?)\s*(?:,\s*#[0-9a-fA-F]{3,8}(?:\s+\d{1,3}(?:\.\d+)?%)?\s*){2,6}\)$/;
-const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+  /^linear-gradient\(\s*(?:\d{1,3}(?:\.\d+)?deg|to\s+(?:top|bottom|left|right)(?:\s+(?:top|bottom|left|right))?)\s*(?:,\s*#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:\s+\d{1,3}(?:\.\d+)?%)?\s*){2,6}\)$/;
 const PROOF_TYPE_SET = new Set<string>(['photo', 'ai_recap', 'ai_quiz', 'honor_only']);
 const VISUAL_STYLE_SET = new Set<string>([
   'notebook',
@@ -100,6 +111,12 @@ export function isSafeGradient(value: string): boolean {
   return SAFE_LINEAR_GRADIENT_RE.test(trimmed);
 }
 
+/** Validates a strict `#RGB` / `#RGBA` / `#RRGGBB` / `#RRGGBBAA` hex color string. */
+export function isSafeHexColor(value: string): boolean {
+  if (typeof value !== 'string') return false;
+  return SAFE_HEX_COLOR_RE.test(value.trim());
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -117,10 +134,15 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
 function sanitizeStringArray(value: unknown, maxItems = 200, maxItemLen = 120): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
+  const seen = new Set<string>();
   for (const item of value) {
-    if (typeof item === 'string' && item.trim().length > 0) {
-      out.push(item.slice(0, maxItemLen));
-      if (out.length >= maxItems) break;
+    if (typeof item === 'string') {
+      const cleaned = item.trim().slice(0, maxItemLen);
+      if (cleaned.length > 0 && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+        if (out.length >= maxItems) break;
+      }
     }
   }
   return out;
@@ -138,6 +160,11 @@ function sanitizeMember(raw: unknown): Member | null {
 
   const rawHistory = Array.isArray(raw.dailyHistory) ? raw.dailyHistory : [];
   const dailyHistory = Array.from({ length: 7 }, (_, i) => clampNumber(rawHistory[i], 0, 1440, 0));
+  const weekRawMinutes = clampNumber(raw.weekRawMinutes, 0, 10080, 0);
+  const weekCappedMinutes = Math.min(
+    weekRawMinutes,
+    clampNumber(raw.weekCappedMinutes, 0, 10080, 0)
+  );
 
   return {
     id,
@@ -145,7 +172,7 @@ function sanitizeMember(raw: unknown): Member | null {
     displayName,
     initials: rawInitials || getInitials(displayName),
     avatarGradient: isSafeGradient(rawGradient) ? rawGradient : AVATAR_GRADIENTS[0],
-    major: clampString(raw.major, 60),
+    major: clampString(raw.major, 80),
     bio: clampString(raw.bio, 240),
     isCurrentUser: raw.isCurrentUser === true ? true : undefined,
     isLive: raw.isLive === true ? true : undefined,
@@ -155,8 +182,8 @@ function sanitizeMember(raw: unknown): Member | null {
     streakDays: Math.round(clampNumber(raw.streakDays, 0, 3650, 0)),
     baselineMinutesPerDay: clampNumber(raw.baselineMinutesPerDay, 0, 720, 60),
     todayRawMinutes: clampNumber(raw.todayRawMinutes, 0, 1440, 0),
-    weekRawMinutes: clampNumber(raw.weekRawMinutes, 0, 10080, 0),
-    weekCappedMinutes: clampNumber(raw.weekCappedMinutes, 0, 10080, 0),
+    weekRawMinutes,
+    weekCappedMinutes,
     daysActiveThisWeek: Math.round(clampNumber(raw.daysActiveThisWeek, 0, 7, 0)),
     weekBasePts: Math.round(clampNumber(raw.weekBasePts, 0, 50000, 0)),
     weekFlatBonusPts: Math.round(clampNumber(raw.weekFlatBonusPts, 0, 10000, 0)),
@@ -202,9 +229,20 @@ function sanitizeVisual(raw: unknown): ProofVisual {
     title: clampString(v.title, 120, 'Focus Receipt'),
     subtitle: clampString(v.subtitle, 160),
     snippets: sanitizeStringArray(v.snippets, 12, 200),
-    accentColor: SAFE_HEX_COLOR_RE.test(rawAccent) ? rawAccent : '#d62976',
+    accentColor: isSafeHexColor(rawAccent) ? rawAccent : '#d62976',
     photoDataUrl,
   };
+}
+
+function normalizeMultiplier(raw: unknown, proofType: ProofType): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (raw === 0 || raw === 0.5 || raw === 1) return raw;
+    const clamped = Math.min(1, Math.max(0, raw));
+    if (clamped < 0.25) return 0;
+    if (clamped < 0.75) return 0.5;
+    return 1;
+  }
+  return proofType === 'honor_only' ? 0.5 : 1;
 }
 
 function sanitizeReceipt(raw: unknown): Receipt | null {
@@ -223,6 +261,16 @@ function sanitizeReceipt(raw: unknown): Receipt | null {
     durationMinutes,
     Math.round(clampNumber(raw.billableMinutes, 0, 480, 0))
   );
+  const verificationMultiplier = normalizeMultiplier(raw.verificationMultiplier, proofType);
+  const startedFastBonus = raw.startedFastBonus === true;
+  const coopVerified = raw.coopVerified === true;
+  const expectedBasePts = Math.round(billableMinutes * verificationMultiplier);
+  const maxFlatBonus =
+    billableMinutes > 0
+      ? (startedFastBonus ? Math.round(30 * verificationMultiplier) : 0) +
+        (coopVerified ? Math.round(expectedBasePts * 0.1) : 0)
+      : 0;
+  const maxAwardedPts = expectedBasePts + maxFlatBonus;
 
   return {
     id,
@@ -233,12 +281,12 @@ function sanitizeReceipt(raw: unknown): Receipt | null {
     durationMinutes,
     billableMinutes,
     wasCapped: raw.wasCapped === true,
-    awardedPts: Math.round(clampNumber(raw.awardedPts, 0, 2000, 0)),
+    awardedPts: Math.round(clampNumber(raw.awardedPts, 0, maxAwardedPts, 0)),
     proofType,
-    verificationMultiplier: clampNumber(raw.verificationMultiplier, 0, 1, 1),
+    verificationMultiplier,
     aiFeedback: clampString(raw.aiFeedback, 500),
-    startedFastBonus: raw.startedFastBonus === true,
-    coopVerified: raw.coopVerified === true,
+    startedFastBonus,
+    coopVerified,
     coopPartner:
       typeof raw.coopPartner === 'string' && raw.coopPartner.trim()
         ? clampString(raw.coopPartner, 60).trim()
@@ -302,27 +350,44 @@ export function sanitizeAppState(raw: unknown): AppState | null {
   };
 
   const members: Member[] = [];
+  const seenMemberIds = new Set<string>();
+  let seenCurrentUser = false;
   for (const m of raw.members) {
     const clean = sanitizeMember(m);
-    if (clean) members.push(clean);
-    if (members.length >= 24) break;
+    if (!clean || seenMemberIds.has(clean.id)) continue;
+    seenMemberIds.add(clean.id);
+    if (clean.isCurrentUser) {
+      if (seenCurrentUser) {
+        clean.isCurrentUser = undefined;
+      } else {
+        seenCurrentUser = true;
+      }
+    }
+    members.push(clean);
+    if (members.length >= 12) break;
   }
   if (members.length === 0) return null;
 
   const receipts: Receipt[] = [];
+  const seenReceiptIds = new Set<string>();
   if (Array.isArray(raw.receipts)) {
     for (const r of raw.receipts) {
       const clean = sanitizeReceipt(r);
-      if (clean) receipts.push(clean);
+      if (!clean || seenReceiptIds.has(clean.id)) continue;
+      seenReceiptIds.add(clean.id);
+      receipts.push(clean);
       if (receipts.length >= 250) break;
     }
   }
 
   const activities: ActivityItem[] = [];
+  const seenActivityIds = new Set<string>();
   if (Array.isArray(raw.activities)) {
     for (const a of raw.activities) {
       const clean = sanitizeActivity(a);
-      if (clean) activities.push(clean);
+      if (!clean || seenActivityIds.has(clean.id)) continue;
+      seenActivityIds.add(clean.id);
+      activities.push(clean);
       if (activities.length >= 250) break;
     }
   }

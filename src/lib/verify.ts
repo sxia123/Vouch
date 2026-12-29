@@ -63,27 +63,53 @@ export function getRecallQuiz(subject: string): RecallQuiz {
   );
 }
 
+const RECAP_STOPWORDS = new Set([
+  'about', 'all', 'also', 'and', 'any', 'are', 'been', 'being', 'bit', 'but',
+  'can', 'could', 'did', 'does', 'doing', 'for', 'from', 'get', 'got', 'had',
+  'has', 'have', 'here', 'how', 'into', 'its', 'just', 'lot', 'lots', 'many',
+  'more', 'much', 'not', 'off', 'onto', 'our', 'out', 'over', 'pretty', 'really',
+  'should', 'some', 'stuff', 'than', 'that', 'the', 'their', 'then', 'there',
+  'thing', 'things', 'this', 'today', 'very', 'was', 'were', 'what', 'when',
+  'where', 'which', 'while', 'who', 'why', 'will', 'with', 'would', 'you', 'your',
+]);
+
+function countDistinctMeaningfulWords(text: string): number {
+  const tokens = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const meaningful = new Set<string>();
+  for (const token of tokens) {
+    if (token.length >= 3 && !RECAP_STOPWORDS.has(token)) {
+      meaningful.add(token);
+    }
+  }
+  return meaningful.size;
+}
+
 /**
  * Lightweight client-side verification check mirroring /api/verify.
  * Ready to call the Vercel endpoint once GEMINI_API_KEY is configured.
  */
 export function verifyRecapLocally(recapText: string): VerificationResult {
   const cleaned = recapText.trim();
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  const genericOnly = /^(studied|worked|reviewed|did homework|finished|reading)\.?$/i.test(cleaned);
-
-  if (cleaned.length < 18 || words.length < 5 || genericOnly) {
+  if (cleaned.length < 18) {
     return {
       verified: false,
-      confidence: 0.3,
-      feedback: 'Too brief — name one concept, problem #, or takeaway so your squad knows it was real.',
+      confidence: 0.25,
+      feedback: 'Add one concrete detail about what you solved, read, or built.',
     };
   }
 
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  const distinctMeaningful = countDistinctMeaningfulWords(cleaned);
+  const genericOnly =
+    /^(studied|worked|did homework|reviewed notes|reviewed|finished|reading)\.?$/i.test(cleaned);
+  const verified = !genericOnly && wordCount >= 5 && distinctMeaningful >= 4;
+
   return {
-    verified: true,
-    confidence: Math.min(0.96, 0.6 + words.length * 0.02),
-    feedback: 'Specific Teach-Back detected — verified for 1.0× points!',
+    verified,
+    confidence: verified ? Math.min(0.95, Number((0.55 + wordCount * 0.02).toFixed(2))) : 0.35,
+    feedback: verified
+      ? 'Specific recap detected — session marked Verified (1.0x).'
+      : 'Too vague. Mention a specific concept, problem number, or takeaway.',
   };
 }
 
@@ -96,17 +122,18 @@ export function shrinkTaskToFirstStep(goal: string): string {
     return 'Open the assignment tab and write just your name + title (60 seconds).';
   }
   const lower = trimmed.toLowerCase();
-  if (lower.includes('essay') || lower.includes('paper') || lower.includes('write')) {
-    return 'Create the doc, add 3 rough bullet headings, and type one messy opening sentence.';
+  let firstStep: string;
+  if (/\b(essay|paper|write)\b/.test(lower)) {
+    firstStep = 'Create the doc, add 3 rough bullet headings, and type one messy opening sentence.';
+  } else if (/\b(problem|problems|pset|math|lab)\b/.test(lower)) {
+    firstStep = 'Copy just Problem #1 onto paper and underline what variables you are given.';
+  } else if (/\b(read|chapter|lecture)\b/.test(lower)) {
+    firstStep = 'Skim the section headings and write 1 question you expect the chapter to answer.';
+  } else if (/\b(code|project|bug)\b/.test(lower)) {
+    firstStep = 'Open the single target file, reproduce the output once, and add one TODO comment.';
+  } else {
+    const snippet = trimmed.length > 130 ? `${trimmed.slice(0, 127)}...` : trimmed;
+    firstStep = `Set a 2-minute timer and finish just the very first bullet of "${snippet}".`;
   }
-  if (lower.includes('problem') || lower.includes('pset') || lower.includes('math') || lower.includes('lab')) {
-    return 'Copy just Problem #1 onto paper and underline what variables you are given.';
-  }
-  if (lower.includes('read') || lower.includes('chapter') || lower.includes('lecture')) {
-    return 'Skim the section headings and write 1 question you expect the chapter to answer.';
-  }
-  if (lower.includes('code') || lower.includes('project') || lower.includes('bug')) {
-    return 'Open the single target file, reproduce the output once, and add one TODO comment.';
-  }
-  return `Set a 2-minute timer and finish just the very first bullet of "${trimmed}".`;
+  return firstStep.slice(0, 200);
 }

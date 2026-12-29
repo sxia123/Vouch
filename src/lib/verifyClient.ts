@@ -4,7 +4,7 @@ import {
   shrinkTaskToFirstStep,
   verifyRecapLocally,
   type RecallQuiz,
-} from './verify';
+} from './verify.ts';
 
 export type VerifySource = 'gemini' | 'heuristic' | 'local';
 
@@ -109,19 +109,25 @@ function isQuizResponse(value: unknown): value is {
 } {
   if (typeof value !== 'object' || value === null) return false;
   const record = value as Record<string, unknown>;
-  return (
-    typeof record.question === 'string' &&
-    record.question.trim().length > 0 &&
-    typeof record.explanation === 'string' &&
-    record.explanation.trim().length > 0 &&
-    typeof record.correctIndex === 'number' &&
-    Number.isInteger(record.correctIndex) &&
-    record.correctIndex >= 0 &&
-    record.correctIndex <= 3 &&
-    Array.isArray(record.options) &&
-    record.options.length === 4 &&
-    record.options.every((opt) => typeof opt === 'string' && opt.trim().length > 0)
+  if (
+    typeof record.question !== 'string' ||
+    record.question.trim().length === 0 ||
+    typeof record.explanation !== 'string' ||
+    record.explanation.trim().length === 0 ||
+    typeof record.correctIndex !== 'number' ||
+    !Number.isInteger(record.correctIndex) ||
+    record.correctIndex < 0 ||
+    record.correctIndex > 3 ||
+    !Array.isArray(record.options) ||
+    record.options.length !== 4
+  ) {
+    return false;
+  }
+  const normalizedOptions = record.options.map((opt) =>
+    typeof opt === 'string' ? opt.trim().toLowerCase() : ''
   );
+  if (normalizedOptions.some((opt) => opt.length === 0)) return false;
+  return new Set(normalizedOptions).size === 4;
 }
 
 function isShrinkResponse(value: unknown): value is {
