@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy, X } from 'lucide-react';
 import type { LeaderboardEntry, Receipt, SquadConfig } from '../types';
+import { CONSISTENCY_BONUS_PTS, CONSISTENCY_MIN_DAYS } from '../lib/scoring';
 import { Avatar } from './Avatar';
 import { VouchEmoji } from './VouchEmoji';
 import { VouchLogoMark } from './VouchLogo';
@@ -10,7 +11,7 @@ export interface WrappedModalProps {
   entries: LeaderboardEntry[];
   receipts: Receipt[];
   onClose: () => void;
-  onCopySummary?: (text: string) => void;
+  onCopySummary?: (text: string, copied: boolean) => void;
 }
 
 const SLIDE_COUNT = 4;
@@ -31,6 +32,7 @@ export function WrappedModal({
 }: WrappedModalProps) {
   const [slideIndex, setSlideIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -155,22 +157,38 @@ export function WrappedModal({
   };
 
   const handleCopySummary = async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(stats.summaryText);
-      }
-    } catch {
-      // Clipboard may be unavailable in restricted contexts; still notify parent
-    }
-    setCopied(true);
-    onCopySummary?.(stats.summaryText);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopied(false);
       copyTimerRef.current = null;
-    }, 2000);
+    }
+    if (!navigator.clipboard?.writeText) {
+      setCopied(false);
+      setCopyFailed(true);
+      onCopySummary?.(stats.summaryText, false);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopyFailed(false);
+        copyTimerRef.current = null;
+      }, 2500);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(stats.summaryText);
+      setCopyFailed(false);
+      setCopied(true);
+      onCopySummary?.(stats.summaryText, true);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+      onCopySummary?.(stats.summaryText, false);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopyFailed(false);
+        copyTimerRef.current = null;
+      }, 2500);
+    }
   };
 
   const slideLabels = ['Co-Op', 'Comeback', 'Streak', 'Recap'];
@@ -365,7 +383,7 @@ export function WrappedModal({
                   </p>
                   <p className="font-mono mt-2 text-[11px] font-medium text-white/80 tabular-nums">
                     {stats.mostImproved.baselineFloorMinutes}m/d →{' '}
-                    {stats.mostImproved.currentWeekAvgMinutes}m/d this week
+                    {Math.round(stats.mostImproved.currentWeekAvgMinutes)}m/d this week
                   </p>
 
                   <div className="font-mono mt-4 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/15 px-3 py-1 text-xs font-semibold text-emerald-200 tabular-nums">
@@ -418,14 +436,14 @@ export function WrappedModal({
 
                   {stats.streakKing.consistencyQualified && (
                     <div className="font-mono mt-4 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/12 px-3 py-1 text-xs font-semibold text-white tabular-nums">
-                      <VouchEmoji name="fire" size={13} active /> +40 Consistency Bonus
+                      <VouchEmoji name="fire" size={13} active /> +{CONSISTENCY_BONUS_PTS} Consistency Bonus
                     </div>
                   )}
                 </div>
               ) : (
                 <div className="rounded-2xl border border-white/12 bg-black/30 p-6 backdrop-blur-md">
                   <p className="text-sm font-medium leading-[1.55] text-white/80">
-                    Build a 4-day streak this week to unlock the +40 Consistency Bonus.
+                    Build a {CONSISTENCY_MIN_DAYS}-day streak this week to unlock the +{CONSISTENCY_BONUS_PTS} Consistency Bonus.
                   </p>
                 </div>
               )}
@@ -506,6 +524,10 @@ export function WrappedModal({
                 {copied ? (
                   <>
                     <Check className="h-4 w-4 text-emerald-600" /> Summary copied
+                  </>
+                ) : copyFailed ? (
+                  <>
+                    <Copy className="h-4 w-4 text-rose-600" /> Copy failed — retry
                   </>
                 ) : (
                   <>

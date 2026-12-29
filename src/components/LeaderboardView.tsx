@@ -9,7 +9,7 @@ interface LeaderboardViewProps {
   squad: SquadConfig;
   entries: LeaderboardEntry[];
   onChangeDailyCap: (minutes: number) => void;
-  onCopyInvite: () => void;
+  onCopyInvite: () => void | boolean | Promise<boolean>;
   onOpenStory: (memberId: string) => void;
   onOpenWrapped: () => void;
 }
@@ -52,8 +52,12 @@ export function LeaderboardView({
   const rankedEntries = [...entries].sort((a, b) => a.rank - b.rank || b.totalPts - a.totalPts);
   const top3 = rankedEntries.slice(0, 3);
 
-  const handleCopy = () => {
-    onCopyInvite();
+  const handleCopy = async () => {
+    const ok = await onCopyInvite();
+    if (ok === false) {
+      setCopied(false);
+      return;
+    }
     setCopied(true);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => {
@@ -93,7 +97,7 @@ export function LeaderboardView({
             </button>
             <button
               type="button"
-              onClick={handleCopy}
+              onClick={() => void handleCopy()}
               className="btn-stamp tabular-nums"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="text-muted h-3.5 w-3.5" />}
@@ -142,6 +146,7 @@ export function LeaderboardView({
                 key={mins}
                 type="button"
                 onClick={() => onChangeDailyCap(mins)}
+                aria-pressed={squad.dailyCapMinutes === mins}
                 className={`rounded-md px-3 py-1 font-mono text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
                   squad.dailyCapMinutes === mins
                     ? 'bg-surface border-hairline text-primary border'
@@ -165,10 +170,13 @@ export function LeaderboardView({
               <button
                 key={entry.member.id}
                 type="button"
+                disabled={entry.member.isCurrentUser}
                 onClick={() => !entry.member.isCurrentUser && onOpenStory(entry.member.id)}
-                className={`bg-surface border-hairline hover:bg-elevated flex flex-col items-center rounded-2xl border p-4 text-center transition duration-150 ease-out active:scale-[0.98] ${FOCUS_RING} ${
-                  isFirst ? 'border-zinc-400/50 dark:border-white/20' : ''
-                }`}
+                className={`bg-surface border-hairline flex flex-col items-center rounded-2xl border p-4 text-center transition duration-150 ease-out ${FOCUS_RING} ${
+                  entry.member.isCurrentUser
+                    ? 'cursor-default'
+                    : 'hover:bg-elevated active:scale-[0.98]'
+                } ${isFirst ? 'border-zinc-400/50 dark:border-white/20' : ''}`}
               >
                 <span
                   className={`mb-2 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
@@ -230,6 +238,7 @@ export function LeaderboardView({
               key={tab.id}
               type="button"
               onClick={() => setSortMode(tab.id)}
+              aria-pressed={sortMode === tab.id}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition duration-150 ease-out ${FOCUS_RING} ${
                 sortMode === tab.id
                   ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'

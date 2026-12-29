@@ -1,4 +1,4 @@
-import { Bookmark, Grid3X3, Pencil, ShieldCheck, TrendingUp } from 'lucide-react';
+import { Bookmark, Grid3X3, Pencil, ShieldCheck, TrendingUp, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { LeaderboardEntry, Member, Receipt, SquadConfig } from '../types';
 import { formatMinutes } from '../lib/scoring';
@@ -182,6 +182,7 @@ export function ProfileView({
           <button
             type="button"
             onClick={() => setGridTab('posts')}
+            aria-pressed={gridTab === 'posts'}
             className={`flex flex-1 items-center justify-center gap-2 py-3 text-xs font-semibold uppercase tracking-[0.06em] transition duration-150 ease-out ${FOCUS_RING} ${
               gridTab === 'posts'
                 ? 'text-primary border-b-2 border-zinc-900 dark:border-zinc-100'
@@ -193,6 +194,7 @@ export function ProfileView({
           <button
             type="button"
             onClick={() => setGridTab('saved')}
+            aria-pressed={gridTab === 'saved'}
             className={`flex flex-1 items-center justify-center gap-2 py-3 text-xs font-semibold uppercase tracking-[0.06em] transition duration-150 ease-out ${FOCUS_RING} ${
               gridTab === 'saved'
                 ? 'text-primary border-b-2 border-zinc-900 dark:border-zinc-100'
@@ -242,9 +244,17 @@ export function ProfileView({
           onClick={() => setSelectedReceiptId(null)}
         >
           <div
-            className="bg-surface border-hairline w-full max-w-md overflow-hidden rounded-2xl border shadow-2xl"
+            className="bg-surface border-hairline relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
+            <button
+              type="button"
+              onClick={() => setSelectedReceiptId(null)}
+              aria-label="Close receipt preview"
+              className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#09090b]/60 text-white backdrop-blur-sm transition duration-150 ease-out hover:bg-[#09090b]/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
             <ProofCanvas
               visual={selectedReceipt.visual}
               subject={selectedReceipt.subject}

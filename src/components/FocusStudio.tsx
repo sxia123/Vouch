@@ -149,7 +149,9 @@ export function FocusStudio({
   const [tinyStep, setTinyStep] = useState<string | null>(null);
   const [tinyStepSource, setTinyStepSource] = useState<VerifySource | null>(null);
   const [shrinkingTask, setShrinkingTask] = useState(false);
+  const shrinkRequestRef = useRef(0);
   const [startedFastBonus, setStartedFastBonus] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [blockPlannedAt, setBlockPlannedAt] = useState<number | null>(() =>
     loadBlockPlannedAt(isDemoMode)
   );
@@ -191,6 +193,7 @@ export function FocusStudio({
     [customSubjects]
   );
   const safePhotoUrl = photoDataUrl && isSafePhotoUrl(photoDataUrl) ? photoDataUrl : undefined;
+  const activePhotoUrl = proofType === 'photo' ? safePhotoUrl : undefined;
 
   const localQuiz = useMemo(() => getRecallQuiz(subject), [subject]);
   const quiz: RemoteRecallQuiz = remoteQuiz ?? { ...localQuiz, source: 'local' };
@@ -240,8 +243,10 @@ export function FocusStudio({
   }, [step]);
 
   useEffect(() => {
+    shrinkRequestRef.current += 1;
     quizRequestRef.current += 1;
     recapRequestRef.current += 1;
+    setShrinkingTask(false);
     setRemoteQuiz(null);
     setLoadingQuiz(false);
     setSelectedQuizIdx(null);
@@ -277,7 +282,7 @@ export function FocusStudio({
 
   const canVerify =
     proofType === 'honor_only' ||
-    (proofType === 'photo' && Boolean(safePhotoUrl)) ||
+    (proofType === 'photo' && Boolean(activePhotoUrl)) ||
     (proofType === 'ai_recap' && activeRecapCheck.verified) ||
     (proofType === 'ai_quiz' && quizPassed);
 
@@ -333,16 +338,21 @@ export function FocusStudio({
 
   const handleShrinkTask = async () => {
     recordBlockPlanned();
+    const reqId = ++shrinkRequestRef.current;
     setShrinkingTask(true);
     try {
       const result = await shrinkTaskRemote({
         goal: goalText,
         subject,
       });
-      setTinyStep(result.firstStep);
-      setTinyStepSource(result.source);
+      if (mountedRef.current && reqId === shrinkRequestRef.current) {
+        setTinyStep(result.firstStep);
+        setTinyStepSource(result.source);
+      }
     } finally {
-      setShrinkingTask(false);
+      if (mountedRef.current && reqId === shrinkRequestRef.current) {
+        setShrinkingTask(false);
+      }
     }
   };
 
@@ -355,11 +365,11 @@ export function FocusStudio({
         subject,
         goal: goalText.trim() || undefined,
       });
-      if (reqId === quizRequestRef.current) {
+      if (mountedRef.current && reqId === quizRequestRef.current) {
         setRemoteQuiz(result);
       }
     } finally {
-      if (reqId === quizRequestRef.current) {
+      if (mountedRef.current && reqId === quizRequestRef.current) {
         setLoadingQuiz(false);
       }
     }
@@ -394,8 +404,30 @@ export function FocusStudio({
     segmentStartRef.current = Date.now();
     setElapsedSeconds(0);
     setHeartbeatConfirmedAt(0);
+    setConfirmDiscard(false);
     setRunning(true);
     setStep('timer');
+  };
+
+  const handleDiscardBlock = () => {
+    accumulatedRef.current = 0;
+    segmentStartRef.current = null;
+    setRunning(false);
+    setElapsedSeconds(0);
+    setHeartbeatConfirmedAt(0);
+    setStartedFastBonus(false);
+    setConfirmDiscard(false);
+    setStep('setup');
+    onToast?.('Focus block discarded — no receipt posted.');
+  };
+
+  const handleRemovePhoto = () => {
+    setPhotoDataUrl(undefined);
+    setPhotoMeta(null);
+    setPhotoError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleToggleRunning = () => {
@@ -473,7 +505,7 @@ export function FocusStudio({
       let resolvedRecapCheck = activeRecapCheck;
       if (
         proofType === 'ai_recap' &&
-        recapText.trim().length > 0 &&
+        recapText.trim().length >= 18 &&
         (!recapRemote || recapRemote.text !== recapText.trim())
       ) {
         resolvedRecapCheck = await handleVerifyRecap();
@@ -481,7 +513,7 @@ export function FocusStudio({
 
       const effectiveCanVerify =
         proofType === 'honor_only' ||
-        (proofType === 'photo' && Boolean(safePhotoUrl)) ||
+        (proofType === 'photo' && Boolean(activePhotoUrl)) ||
         (proofType === 'ai_recap' && resolvedRecapCheck.verified) ||
         (proofType === 'ai_quiz' && quizPassed);
 
@@ -533,7 +565,7 @@ export function FocusStudio({
         createdAtLabel: 'Just now',
         timestampMs: Date.now(),
         visual: {
-          style: safePhotoUrl
+          style: activePhotoUrl
             ? 'custom_photo'
             : subject === 'CS Systems'
             ? 'code'
@@ -554,7 +586,7 @@ export function FocusStudio({
               : 'Keep the streak alive',
           ],
           accentColor: effectiveProof === 'honor_only' ? '#f59e0b' : '#8b5cf6',
-          photoDataUrl: safePhotoUrl,
+          photoDataUrl: activePhotoUrl,
         },
         vouchIds: [],
         capIds: [],
@@ -568,8 +600,10 @@ export function FocusStudio({
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+      shrinkRequestRef.current += 1;
       quizRequestRef.current += 1;
       recapRequestRef.current += 1;
+      setShrinkingTask(false);
       setGoalText('');
       setTinyStep(null);
       setTinyStepSource(null);
@@ -589,6 +623,8 @@ export function FocusStudio({
       saveBlockPlannedAt(isDemoMode, null);
       setHeartbeatConfirmedAt(0);
       setStartedFastBonus(false);
+      setConfirmDiscard(false);
+      setRunning(false);
       setElapsedSeconds(0);
       setStep('setup');
     } finally {
@@ -671,7 +707,9 @@ export function FocusStudio({
           {/* Subject picker */}
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
-              <label className="text-secondary text-xs font-semibold">Subject</label>
+              <span id="focus-subject-label" className="text-secondary text-xs font-semibold">
+                Subject
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -683,7 +721,11 @@ export function FocusStudio({
                 {showCustomInput ? 'CANCEL' : '+ CUSTOM'}
               </button>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div
+              role="group"
+              aria-labelledby="focus-subject-label"
+              className="flex flex-wrap gap-2"
+            >
               {SUBJECT_OPTIONS.map((opt) => (
                 <button
                   key={opt}
@@ -787,7 +829,7 @@ export function FocusStudio({
           {/* Goal input + Ignition Task Shrinker */}
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
-              <label className="text-secondary text-xs font-semibold">
+              <label htmlFor="focus-goal-input" className="text-secondary text-xs font-semibold">
                 What will you actually finish?
               </label>
               <button
@@ -805,6 +847,7 @@ export function FocusStudio({
               </button>
             </div>
             <input
+              id="focus-goal-input"
               type="text"
               maxLength={200}
               value={goalText}
@@ -992,6 +1035,7 @@ export function FocusStudio({
                   segmentStartRef.current = null;
                   setElapsedSeconds(accumulatedRef.current);
                 }
+                setConfirmDiscard(false);
                 setRunning(false);
                 setStep('checkout');
               }}
@@ -1000,6 +1044,42 @@ export function FocusStudio({
               Finish & Post Proof
             </button>
           </div>
+
+          {confirmDiscard ? (
+            <div className="bg-elevated border-hairline flex flex-wrap items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs">
+              <span className="text-secondary tabular-nums">
+                Discard {formatTimer(elapsedSeconds)} block?
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="btn-ghost px-2.5 py-1 text-xs"
+              >
+                Keep going
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardBlock}
+                className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-600 transition duration-150 ease-out hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 dark:text-rose-400"
+              >
+                Discard
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (elapsedSeconds >= 60) {
+                  setConfirmDiscard(true);
+                } else {
+                  handleDiscardBlock();
+                }
+              }}
+              className="btn-ghost text-muted hover:text-rose-600 dark:hover:text-rose-400 text-xs"
+            >
+              Discard block
+            </button>
+          )}
           </div>
         );
       })()}
@@ -1045,7 +1125,11 @@ export function FocusStudio({
 
           {proofType === 'ai_recap' && (
             <div className="space-y-3">
+              <label htmlFor="focus-recap-input" className="sr-only">
+                One-line recap of what you solved or learned
+              </label>
               <textarea
+                id="focus-recap-input"
                 rows={3}
                 maxLength={1000}
                 value={recapText}
@@ -1108,14 +1192,25 @@ export function FocusStudio({
                       Compressed · {photoMeta}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    disabled={compressingPhoto}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="absolute bottom-3 right-3 rounded-lg bg-zinc-950/75 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition duration-150 ease-out hover:bg-zinc-950/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-60"
-                  >
-                    {compressingPhoto ? 'Compressing...' : 'Replace Photo'}
-                  </button>
+                  <div className="absolute bottom-3 right-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={compressingPhoto}
+                      onClick={handleRemovePhoto}
+                      aria-label="Remove proof photo"
+                      className="rounded-lg bg-zinc-950/75 px-3 py-1.5 text-xs font-semibold text-rose-200 backdrop-blur-sm transition duration-150 ease-out hover:bg-zinc-950/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-60"
+                    >
+                      Remove
+                    </button>
+                    <button
+                      type="button"
+                      disabled={compressingPhoto}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-lg bg-zinc-950/75 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition duration-150 ease-out hover:bg-zinc-950/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:opacity-60"
+                    >
+                      {compressingPhoto ? 'Compressing...' : 'Replace Photo'}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <button
@@ -1157,7 +1252,10 @@ export function FocusStudio({
           )}
 
           {proofType === 'ai_quiz' && (
-            <div className="bg-elevated border-hairline space-y-3 rounded-xl border p-4">
+            <div
+              aria-busy={loadingQuiz}
+              className="bg-elevated border-hairline space-y-3 rounded-xl border p-4"
+            >
               <div className="flex items-center justify-between gap-2">
                 <SourceBadge source={quiz.source} />
                 <button
@@ -1179,8 +1277,9 @@ export function FocusStudio({
                     <button
                       key={`${idx}-${opt}`}
                       type="button"
+                      disabled={loadingQuiz}
                       onClick={() => setSelectedQuizIdx(idx)}
-                      className={`w-full rounded-lg border px-3.5 py-2.5 text-left text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 ${
+                      className={`w-full rounded-lg border px-3.5 py-2.5 text-left text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 disabled:cursor-wait disabled:opacity-60 ${
                         selected
                           ? isCorrect
                             ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
@@ -1193,6 +1292,11 @@ export function FocusStudio({
                   );
                 })}
               </div>
+              {loadingQuiz && (
+                <p className="text-muted text-[11px] font-medium">
+                  Generating a fresh recall question...
+                </p>
+              )}
               {selectedQuizIdx !== null && (
                 <p className="text-secondary text-xs leading-[1.55]">{quiz.explanation}</p>
               )}

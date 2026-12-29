@@ -141,8 +141,11 @@ export function RightRail({
             <button
               key={entry.member.id}
               type="button"
+              disabled={entry.member.isCurrentUser}
               onClick={() => !entry.member.isCurrentUser && onOpenStory(entry.member.id)}
-              className={`hover:bg-elevated flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition duration-150 ease-out ${FOCUS_RING}`}
+              className={`flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition duration-150 ease-out ${FOCUS_RING} ${
+                entry.member.isCurrentUser ? 'cursor-default' : 'hover:bg-elevated'
+              }`}
             >
               <Avatar
                 member={entry.member}

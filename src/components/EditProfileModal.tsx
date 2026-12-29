@@ -159,7 +159,7 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
               <input
                 id="edit-display-name"
                 type="text"
-                maxLength={40}
+                maxLength={60}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Your name"
@@ -177,7 +177,7 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
               <input
                 id="edit-major"
                 type="text"
-                maxLength={60}
+                maxLength={80}
                 value={major}
                 onChange={(e) => setMajor(e.target.value)}
                 placeholder="e.g. CS · Pre-Med · Architecture"
@@ -191,13 +191,13 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
                   Bio
                 </label>
                 <span className="font-mono text-muted text-[11px] tabular-nums">
-                  {bio.length}/160
+                  {bio.length}/240
                 </span>
               </div>
               <textarea
                 id="edit-bio"
                 rows={3}
-                maxLength={160}
+                maxLength={240}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder="What are you locking in on this semester?"
@@ -222,7 +222,7 @@ export function EditProfileModal({ member, squad, onSave, onClose }: EditProfile
               <input
                 id="edit-squad-name"
                 type="text"
-                maxLength={48}
+                maxLength={60}
                 value={squadName}
                 onChange={(e) => setSquadName(e.target.value)}
                 placeholder="Squad name"

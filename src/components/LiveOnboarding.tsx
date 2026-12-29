@@ -321,8 +321,14 @@ export function LiveOnboarding({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="text-secondary mb-1.5 block text-xs font-medium">Name</label>
+                <label
+                  htmlFor="onboarding-display-name"
+                  className="text-secondary mb-1.5 block text-xs font-medium"
+                >
+                  Name
+                </label>
                 <input
+                  id="onboarding-display-name"
                   type="text"
                   maxLength={60}
                   value={displayName}
@@ -332,8 +338,14 @@ export function LiveOnboarding({
                 />
               </div>
               <div>
-                <label className="text-secondary mb-1.5 block text-xs font-medium">@username</label>
+                <label
+                  htmlFor="onboarding-username"
+                  className="text-secondary mb-1.5 block text-xs font-medium"
+                >
+                  @username
+                </label>
                 <input
+                  id="onboarding-username"
                   type="text"
                   maxLength={40}
                   value={username}
@@ -345,10 +357,14 @@ export function LiveOnboarding({
             </div>
 
             <div>
-              <label className="text-secondary mb-1.5 block text-xs font-medium">
+              <label
+                htmlFor="onboarding-major"
+                className="text-secondary mb-1.5 block text-xs font-medium"
+              >
                 Major / Goal <span className="text-muted font-normal">(optional)</span>
               </label>
               <input
+                id="onboarding-major"
                 type="text"
                 maxLength={80}
                 value={major}
@@ -359,10 +375,14 @@ export function LiveOnboarding({
             </div>
 
             <div>
-              <label className="text-secondary mb-1.5 block text-xs font-medium">
+              <label
+                htmlFor="onboarding-bio"
+                className="text-secondary mb-1.5 block text-xs font-medium"
+              >
                 Bio <span className="text-muted font-normal">(optional)</span>
               </label>
               <input
+                id="onboarding-bio"
                 type="text"
                 maxLength={240}
                 value={bio}
@@ -419,10 +439,14 @@ export function LiveOnboarding({
             {squadAction === 'create' ? (
               <>
                 <div>
-                  <label className="text-secondary mb-1.5 block text-xs font-medium">
+                  <label
+                    htmlFor="onboarding-squad-name"
+                    className="text-secondary mb-1.5 block text-xs font-medium"
+                  >
                     Squad Name (up to 12 friends)
                   </label>
                   <input
+                    id="onboarding-squad-name"
                     type="text"
                     maxLength={60}
                     value={squadName}
@@ -433,15 +457,23 @@ export function LiveOnboarding({
                 </div>
 
                 <div>
-                  <label className="text-secondary mb-2 flex items-center gap-1.5 text-xs font-medium">
+                  <span
+                    id="onboarding-cap-label"
+                    className="text-secondary mb-2 flex items-center gap-1.5 text-xs font-medium"
+                  >
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                     Healthy Daily Cap
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  </span>
+                  <div
+                    role="group"
+                    aria-labelledby="onboarding-cap-label"
+                    className="grid grid-cols-3 gap-2"
+                  >
                     {[360, 420, 480].map((mins) => (
                       <button
                         key={mins}
                         type="button"
+                        aria-pressed={dailyCapMinutes === mins}
                         onClick={() => setDailyCapMinutes(mins)}
                         className={`rounded-xl border py-2 font-mono text-xs font-semibold tabular-nums transition duration-150 ease-out ${FOCUS_RING} ${
                           dailyCapMinutes === mins
@@ -457,10 +489,14 @@ export function LiveOnboarding({
               </>
             ) : (
               <div>
-                <label className="text-secondary mb-1.5 block text-xs font-medium">
+                <label
+                  htmlFor="onboarding-join-code"
+                  className="text-secondary mb-1.5 block text-xs font-medium"
+                >
                   Invite Code
                 </label>
                 <input
+                  id="onboarding-join-code"
                   type="text"
                   maxLength={24}
                   value={joinCode}
@@ -500,7 +536,11 @@ export function LiveOnboarding({
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => setStep('profile')}
+                onClick={() => {
+                  setStep('profile');
+                  setError(null);
+                  setAllowLocalFallback(false);
+                }}
                 className="btn-secondary px-4 py-2.5 text-xs"
               >
                 Back

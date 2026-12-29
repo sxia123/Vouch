@@ -17,7 +17,7 @@ import {
   INITIAL_RECEIPTS,
   INITIAL_SQUAD,
 } from './data/seed';
-import { calculateWeeklyLeaderboard, IGNITION_BONUS_PTS } from './lib/scoring';
+import { calculateSessionAward, calculateWeeklyLeaderboard } from './lib/scoring';
 import {
   type AppMode,
   type AppState,
@@ -71,6 +71,36 @@ const BLOCK_PLANNED_AT_KEYS: Record<AppMode, string> = {
   demo: 'vouch_block_planned_at_demo_v1',
   live: 'vouch_block_planned_at_live_v1',
 };
+
+let localIdSeq = 0;
+
+function makeLocalId(prefix: string): string {
+  localIdSeq += 1;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${localIdSeq}`;
+}
+
+function mergeLocalUiState(prev: AppState | null, next: AppState): AppState {
+  if (!prev || prev.squad.id !== next.squad.id) return next;
+  const bookmarkedIds = new Set(
+    prev.receipts.filter((r) => r.bookmarked).map((r) => r.id)
+  );
+  const mergedViewed = Array.from(
+    new Set([...next.viewedStoryIds, ...prev.viewedStoryIds])
+  );
+  return {
+    ...next,
+    viewedStoryIds: mergedViewed,
+    receipts:
+      bookmarkedIds.size > 0
+        ? next.receipts.map((r) =>
+            bookmarkedIds.has(r.id) ? { ...r, bookmarked: true } : r
+          )
+        : next.receipts,
+  };
+}
 
 function loadOrInitAppOpenedAt(targetMode: AppMode): number {
   const now = Date.now();
@@ -196,6 +226,7 @@ export default function App() {
   const [storyMemberId, setStoryMemberId] = useState<string | null>(null);
   const [showWrapped, setShowWrapped] = useState(false);
   const [showEditProfile, setShowEditProfile] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resolvingReceipt, setResolvingReceipt] = useState<Receipt | null>(null);
   const [coopPartnerId, setCoopPartnerId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -245,6 +276,7 @@ export default function App() {
     setStoryMemberId(null);
     setShowWrapped(false);
     setShowEditProfile(false);
+    setShowResetConfirm(false);
     setResolvingReceipt(null);
     setCoopPartnerId(null);
   };
@@ -264,6 +296,15 @@ export default function App() {
       }
     }
   };
+
+  useEffect(() => {
+    if (!showResetConfirm) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowResetConfirm(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showResetConfirm]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -308,7 +349,8 @@ export default function App() {
         const res = await fetchSquadStateRemote(cloudSquadId);
         if (cancelled) return;
         if (res.data) {
-          setLiveState(res.data);
+          const incoming = res.data;
+          setLiveState((prev) => mergeLocalUiState(prev, incoming));
         } else if (res.error && firstLoad) {
           showToast(`Cloud sync unavailable: ${res.error}`);
         }
@@ -443,22 +485,41 @@ export default function App() {
   const isCloudLive = mode === 'live' && Boolean(cloudSquadId) && isSupabaseConfigured();
 
   const handleToggleVouch = (receiptId: string) => {
+    const target = state.receipts.find((r) => r.id === receiptId);
+    if (!target) return;
+    const actorId = currentUser.id;
+    const wasVouched = target.vouchIds.includes(actorId);
     updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
         if (r.id !== receiptId) return r;
-        const already = r.vouchIds.includes(currentUser.id);
+        const already = r.vouchIds.includes(actorId);
         return {
           ...r,
           vouchIds: already
-            ? r.vouchIds.filter((id) => id !== currentUser.id)
-            : [...r.vouchIds, currentUser.id],
+            ? r.vouchIds.filter((id) => id !== actorId)
+            : [...r.vouchIds, actorId],
         };
       }),
     }));
     if (isCloudLive) {
       void toggleReactionRemote(receiptId, 'vouch').then((res) => {
-        if (res.error) showToast(`Sync issue: ${res.error}`);
+        if (!res.error) return;
+        updateState((prev) => ({
+          ...prev,
+          receipts: prev.receipts.map((r) => {
+            if (r.id !== receiptId) return r;
+            const hasNow = r.vouchIds.includes(actorId);
+            if (wasVouched && !hasNow) {
+              return { ...r, vouchIds: [...r.vouchIds, actorId] };
+            }
+            if (!wasVouched && hasNow) {
+              return { ...r, vouchIds: r.vouchIds.filter((id) => id !== actorId) };
+            }
+            return r;
+          }),
+        }));
+        showToast(`Sync issue: ${res.error}`);
       });
     }
   };
@@ -466,24 +527,41 @@ export default function App() {
   const handleToggleCap = (receiptId: string) => {
     const target = state.receipts.find((r) => r.id === receiptId);
     if (!target) return;
-    const added = !target.capIds.includes(currentUser.id);
+    const actorId = currentUser.id;
+    const wasCapped = target.capIds.includes(actorId);
+    const added = !wasCapped;
     updateState((prev) => ({
       ...prev,
       receipts: prev.receipts.map((r) => {
         if (r.id !== receiptId) return r;
-        const already = r.capIds.includes(currentUser.id);
+        const already = r.capIds.includes(actorId);
         return {
           ...r,
           capIds: already
-            ? r.capIds.filter((id) => id !== currentUser.id)
-            : [...r.capIds, currentUser.id],
+            ? r.capIds.filter((id) => id !== actorId)
+            : [...r.capIds, actorId],
         };
       }),
     }));
     showToast(added ? 'Playful Cap? sent — asking for extra proof!' : 'Removed Cap? flag');
     if (isCloudLive) {
       void toggleReactionRemote(receiptId, 'cap').then((res) => {
-        if (res.error) showToast(`Sync issue: ${res.error}`);
+        if (!res.error) return;
+        updateState((prev) => ({
+          ...prev,
+          receipts: prev.receipts.map((r) => {
+            if (r.id !== receiptId) return r;
+            const hasNow = r.capIds.includes(actorId);
+            if (wasCapped && !hasNow) {
+              return { ...r, capIds: [...r.capIds, actorId] };
+            }
+            if (!wasCapped && hasNow) {
+              return { ...r, capIds: r.capIds.filter((id) => id !== actorId) };
+            }
+            return r;
+          }),
+        }));
+        showToast(`Sync issue: ${res.error}`);
       });
     }
   };
@@ -507,7 +585,7 @@ export default function App() {
               comments: [
                 ...r.comments,
                 {
-                  id: `c-${Date.now()}`,
+                  id: makeLocalId('c'),
                   authorId: currentUser.id,
                   text,
                   createdAt: 'now',
@@ -518,7 +596,7 @@ export default function App() {
       ),
       activities: [
         {
-          id: `a-${Date.now()}`,
+          id: makeLocalId('a'),
           actorId: currentUser.id,
           type: 'comment',
           text: `commented: "${text}"`,
@@ -543,13 +621,12 @@ export default function App() {
   ) => {
     const safeMinutes = Math.max(0, Math.round(durationMinutes));
     const safeAwardedPts = Math.max(0, Math.round(receipt.awardedPts));
-    // Only count the Ignition bonus when the session actually earned billable points
-    const expectedIgnitionPts = Math.round(IGNITION_BONUS_PTS * receipt.verificationMultiplier);
-    const effectiveFlatBonus =
-      startedFastBonus && receipt.billableMinutes > 0 && safeAwardedPts >= expectedIgnitionPts
-        ? expectedIgnitionPts
-        : 0;
-    const effectiveBasePts = Math.max(0, safeAwardedPts - effectiveFlatBonus);
+    // Base points equal billable minutes × multiplier; Ignition + Co-Op bonuses belong in flat bonus
+    const effectiveBasePts = Math.min(
+      safeAwardedPts,
+      Math.round(receipt.billableMinutes * receipt.verificationMultiplier)
+    );
+    const effectiveFlatBonus = Math.max(0, safeAwardedPts - effectiveBasePts);
     const dayIdx = mode === 'live' ? getTodayWeekdayIndex() : 4;
     updateState((prev) => ({
       ...prev,
@@ -577,7 +654,7 @@ export default function App() {
       }),
       activities: [
         {
-          id: `a-${Date.now()}`,
+          id: makeLocalId('a'),
           actorId: currentUser.id,
           type: 'verified',
           text: `posted a ${receipt.subject} receipt (+${safeAwardedPts} pts).`,
@@ -597,14 +674,18 @@ export default function App() {
         let photoPath: string | undefined;
         if (receipt.visual.photoDataUrl?.startsWith('data:image/')) {
           const blob = dataUrlToBlob(receipt.visual.photoDataUrl);
-          if (blob) {
-            const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob);
-            if (uploadRes.data) {
-              photoPath = uploadRes.data.path;
-            } else if (uploadRes.error) {
-              showToast(`Photo upload failed: ${uploadRes.error}`);
-            }
+          if (!blob) {
+            showToast('Could not process proof photo — receipt kept locally and not synced.');
+            return;
           }
+          const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob);
+          if (!uploadRes.data) {
+            showToast(
+              `Photo upload failed: ${uploadRes.error ?? 'Unknown error'} — receipt not synced to cloud.`
+            );
+            return;
+          }
+          photoPath = uploadRes.data.path;
         }
         const pubRes = await publishReceiptRemote({
           squadId: cloudSquadId,
@@ -622,7 +703,7 @@ export default function App() {
             proofType: receipt.proofType,
             verificationMultiplier: receipt.verificationMultiplier,
             aiFeedback: receipt.aiFeedback,
-            startedFastBonus: effectiveFlatBonus > 0,
+            startedFastBonus: startedFastBonus && receipt.billableMinutes > 0,
             coopVerified: receipt.coopVerified,
             coopPartner: receipt.coopPartner,
             visual: receipt.visual,
@@ -634,27 +715,52 @@ export default function App() {
           return;
         }
         const refreshed = await fetchSquadStateRemote(cloudSquadId);
-        if (refreshed.data) setLiveState(refreshed.data);
+        if (refreshed.data) {
+          const incoming = refreshed.data;
+          setLiveState((prev) => mergeLocalUiState(prev, incoming));
+        }
       })();
     }
   };
 
   const handleChangeDailyCap = (minutes: number) => {
     if (minutes === state.squad.dailyCapMinutes) return;
+    const prevCap = state.squad.dailyCapMinutes;
+    const targetSquadId = cloudSquadId;
     updateState((prev) => ({
       ...prev,
       squad: { ...prev.squad, dailyCapMinutes: minutes },
     }));
     showToast(`Daily healthy cap set to ${minutes / 60} hours.`);
-    if (isCloudLive && cloudSquadId) {
+    if (isCloudLive && targetSquadId) {
       void (async () => {
-        const res = await updateSquadRemote(cloudSquadId, { dailyCapMinutes: minutes });
-        if (res.error) showToast(`Cloud sync failed: ${res.error}`);
+        const res = await updateSquadRemote(targetSquadId, { dailyCapMinutes: minutes });
+        if (res.error) {
+          updateState((prev) =>
+            prev.squad.id === targetSquadId
+              ? { ...prev, squad: { ...prev.squad, dailyCapMinutes: prevCap } }
+              : prev
+          );
+          showToast(`Cloud sync failed: ${res.error}`);
+        }
       })();
     }
   };
 
   const handleSaveProfile = (updates: EditProfileUpdates) => {
+    const actorId = currentUser.id;
+    const prevMember = {
+      displayName: currentUser.displayName,
+      initials: currentUser.initials,
+      major: currentUser.major,
+      bio: currentUser.bio,
+      avatarGradient: currentUser.avatarGradient,
+    };
+    const prevSquad = {
+      name: state.squad.name,
+      dailyCapMinutes: state.squad.dailyCapMinutes,
+    };
+    const targetSquadId = cloudSquadId;
     updateState((prev) => ({
       ...prev,
       squad: {
@@ -663,7 +769,7 @@ export default function App() {
         dailyCapMinutes: updates.dailyCapMinutes,
       },
       members: prev.members.map((m) =>
-        m.id === currentUser.id
+        m.id === actorId
           ? {
               ...m,
               displayName: updates.displayName,
@@ -686,15 +792,26 @@ export default function App() {
             bio: updates.bio,
             avatarGradient: updates.avatarGradient,
           }),
-          cloudSquadId
-            ? updateSquadRemote(cloudSquadId, {
+          targetSquadId
+            ? updateSquadRemote(targetSquadId, {
                 name: updates.squadName,
                 dailyCapMinutes: updates.dailyCapMinutes,
               })
             : Promise.resolve({ data: null, error: null }),
         ]);
-        const err = profileRes.error ?? squadRes.error;
-        if (err) showToast(`Cloud sync failed: ${err}`);
+        if (profileRes.error || squadRes.error) {
+          updateState((prev) => ({
+            ...prev,
+            squad:
+              squadRes.error && prev.squad.id === targetSquadId
+                ? { ...prev.squad, ...prevSquad }
+                : prev.squad,
+            members: profileRes.error
+              ? prev.members.map((m) => (m.id === actorId ? { ...m, ...prevMember } : m))
+              : prev.members,
+          }));
+          showToast(`Cloud sync failed: ${profileRes.error ?? squadRes.error}`);
+        }
       })();
     }
   };
@@ -707,51 +824,97 @@ export default function App() {
     const cleanNote = note.trim().slice(0, 500);
     const safePhoto =
       photoDataUrl && isSafePhotoUrl(photoDataUrl) ? photoDataUrl : undefined;
-    updateState((prev) => ({
-      ...prev,
-      receipts: prev.receipts.map((r) => {
-        if (r.id !== receiptId) return r;
-        const nextComments = [
-          ...r.comments,
+    if (!cleanNote && !safePhoto) {
+      showToast('Add a quick note or photo to resolve this Cap? check.');
+      return;
+    }
+    updateState((prev) => {
+      const target = prev.receipts.find((r) => r.id === receiptId);
+      if (!target) return prev;
+      const oldAwarded = Math.max(0, Math.round(target.awardedPts));
+      const oldBase = Math.min(
+        oldAwarded,
+        Math.round(target.billableMinutes * target.verificationMultiplier)
+      );
+      const oldFlat = Math.max(0, oldAwarded - oldBase);
+      const nextProofType = safePhoto
+        ? 'photo'
+        : target.proofType === 'honor_only'
+        ? 'ai_recap'
+        : target.proofType;
+      const nextAward = calculateSessionAward({
+        durationMinutes: Math.max(1, target.durationMinutes),
+        todayRawMinutesSoFar: 0,
+        dailyCapMinutes: Math.max(0, target.billableMinutes),
+        proofType: nextProofType,
+        startedFastBonus: target.startedFastBonus,
+        coopVerified: target.coopVerified,
+      });
+      const newBase = nextAward.basePts;
+      const newFlat = nextAward.ignitionBonusPts + nextAward.coopBonusPts;
+      const baseDelta = newBase - oldBase;
+      const flatDelta = newFlat - oldFlat;
+
+      return {
+        ...prev,
+        receipts: prev.receipts.map((r) => {
+          if (r.id !== receiptId) return r;
+          const nextComments = [
+            ...r.comments,
+            {
+              id: makeLocalId('c'),
+              authorId: currentUser.id,
+              text: cleanNote
+                ? `Resolved Cap?: ${cleanNote}`
+                : 'Resolved Cap?: attached extra proof photo!',
+              createdAt: 'now',
+            },
+          ];
+          return {
+            ...r,
+            capIds: [],
+            proofType: nextProofType,
+            verificationMultiplier: 1.0,
+            awardedPts: nextAward.totalAwardedPts,
+            aiFeedback: 'Cap? resolved with extra proof — Verified (1.0×).',
+            visual: safePhoto
+              ? {
+                  ...r.visual,
+                  style: 'custom_photo',
+                  photoDataUrl: safePhoto,
+                }
+              : r.visual,
+            comments: nextComments,
+          };
+        }),
+        members:
+          baseDelta !== 0 || flatDelta !== 0
+            ? prev.members.map((m) =>
+                m.id === target.authorId
+                  ? {
+                      ...m,
+                      weekBasePts: Math.max(0, m.weekBasePts + baseDelta),
+                      weekFlatBonusPts: Math.max(0, m.weekFlatBonusPts + flatDelta),
+                    }
+                  : m
+              )
+            : prev.members,
+        activities: [
           {
-            id: `c-${Date.now()}`,
-            authorId: currentUser.id,
+            id: makeLocalId('a'),
+            actorId: currentUser.id,
+            type: 'verified',
             text: cleanNote
-              ? `Resolved Cap?: ${cleanNote}`
-              : 'Resolved Cap?: attached extra proof photo!',
-            createdAt: 'now',
+              ? `resolved a Cap? challenge: "${cleanNote}"`
+              : 'resolved a Cap? challenge with a proof photo.',
+            timeLabel: 'now',
+            bucket: 'Today',
+            receiptId,
           },
-        ];
-        return {
-          ...r,
-          capIds: [],
-          verificationMultiplier: 1.0,
-          aiFeedback: 'Cap? resolved with extra proof — Verified (1.0×).',
-          visual: safePhoto
-            ? {
-                ...r.visual,
-                style: 'custom_photo',
-                photoDataUrl: safePhoto,
-              }
-            : r.visual,
-          comments: nextComments,
-        };
-      }),
-      activities: [
-        {
-          id: `a-${Date.now()}`,
-          actorId: currentUser.id,
-          type: 'verified',
-          text: cleanNote
-            ? `resolved a Cap? challenge: "${cleanNote}"`
-            : 'resolved a Cap? challenge with a proof photo.',
-          timeLabel: 'now',
-          bucket: 'Today',
-          receiptId,
-        },
-        ...prev.activities,
-      ],
-    }));
+          ...prev.activities,
+        ],
+      };
+    });
     setResolvingReceipt(null);
     showToast('Cap? resolved — receipt verified (1.0×)!');
 
@@ -760,14 +923,18 @@ export default function App() {
         let uploadedPhotoPath: string | undefined;
         if (safePhoto && safePhoto.startsWith('data:image/')) {
           const blob = dataUrlToBlob(safePhoto);
-          if (blob) {
-            const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob, receiptId);
-            if (uploadRes.data) {
-              uploadedPhotoPath = uploadRes.data.path;
-            } else if (uploadRes.error) {
-              showToast(`Photo upload failed: ${uploadRes.error}`);
-            }
+          if (!blob) {
+            showToast('Could not process proof photo — Cap? resolution not synced.');
+            return;
           }
+          const uploadRes = await uploadProofPhotoRemote(cloudSquadId, blob, receiptId);
+          if (!uploadRes.data) {
+            showToast(
+              `Photo upload failed: ${uploadRes.error ?? 'Unknown error'} — Cap? resolution not synced.`
+            );
+            return;
+          }
+          uploadedPhotoPath = uploadRes.data.path;
         }
 
         const resolveRes = await resolveCapRemote(receiptId, cleanNote, uploadedPhotoPath);
@@ -776,7 +943,10 @@ export default function App() {
           return;
         }
         const refreshed = await fetchSquadStateRemote(cloudSquadId);
-        if (refreshed.data) setLiveState(refreshed.data);
+        if (refreshed.data) {
+          const incoming = refreshed.data;
+          setLiveState((prev) => mergeLocalUiState(prev, incoming));
+        }
       })();
     }
   };
@@ -788,13 +958,27 @@ export default function App() {
     showToast(`Tagged @${member.username} for Co-Op (+10% bonus ready)!`);
   };
 
-  const handleCopyInvite = () => {
+  const handleCopyInvite = async (): Promise<boolean> => {
     const inviteUrl = `${window.location.origin}/?join=${state.squad.inviteCode}`;
-    navigator.clipboard?.writeText(inviteUrl).catch(() => {});
-    showToast(`Invite link copied! (${state.squad.inviteCode})`);
+    if (!navigator.clipboard?.writeText) {
+      showToast(`Copy unavailable — share code manually: ${state.squad.inviteCode}`);
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      showToast(`Invite link copied! (${state.squad.inviteCode})`);
+      return true;
+    } catch {
+      showToast(`Copy failed — share code manually: ${state.squad.inviteCode}`);
+      return false;
+    }
   };
 
   const handleResetCurrentMode = () => {
+    setShowResetConfirm(true);
+  };
+
+  const performResetCurrentMode = () => {
     clearTransientUi();
     if (mode === 'live') {
       if (isCloudLive) void signOutRemote();
@@ -846,6 +1030,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('home')}
+            aria-label="Vouch home"
             className="flex items-center rounded-xl px-1.5 py-1 text-left transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-95"
           >
             <VouchWordmark markSize={34} showTagline hideTextClass="hidden lg:block" />
@@ -893,6 +1078,8 @@ export default function App() {
                   key={item.key}
                   type="button"
                   onClick={() => setActiveTab(item.key)}
+                  aria-label={item.label}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`group flex w-full items-center justify-center gap-3.5 rounded-xl px-3 py-2.5 text-sm transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-[0.98] lg:justify-start ${
                     isActive
                       ? 'bg-elevated text-primary font-bold'
@@ -916,6 +1103,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => switchMode(mode === 'demo' ? 'live' : 'demo')}
+            aria-label={mode === 'live' ? 'Switch to Demo Mode' : 'Switch to Live Mode'}
             className="text-secondary hover:bg-elevated hover:text-primary flex w-full items-center justify-center rounded-xl py-2 text-[10px] font-bold uppercase tracking-wide transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:hidden"
             title="Switch Demo / Live Mode"
           >
@@ -925,6 +1113,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             className="text-secondary hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:justify-start"
           >
             {darkMode ? (
@@ -937,6 +1126,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetCurrentMode}
+            aria-label={mode === 'live' ? 'Reset live profile' : 'Reset demo squad'}
             className="text-muted hover:bg-elevated hover:text-primary flex w-full items-center justify-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:justify-start"
           >
             <RotateCcw className="h-4 w-4" />
@@ -947,6 +1137,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('profile')}
+            aria-label="Open profile"
             className="hover:bg-elevated mt-2 flex w-full items-center justify-center gap-2.5 rounded-xl p-2 transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 lg:justify-start"
           >
             <Avatar member={currentUser} size="xs" ring="ig" />
@@ -995,12 +1186,12 @@ export default function App() {
       <main className="pb-20 md:pl-[76px] md:pb-12 lg:pl-[232px]">
         <div className="mx-auto flex max-w-[920px] items-start justify-center gap-8 px-0 pt-0 sm:px-4 sm:pt-6">
           {/* Center Column */}
-          <div className="w-full max-w-[540px] space-y-6">
+          <div className="w-full max-w-[540px]">
             {activeTab === 'home' && (
               cloudLoading && state.receipts.length === 0 ? (
                 <FeedSkeleton />
               ) : (
-                <>
+                <div className="space-y-6">
                   <StoryTray
                     members={state.members}
                     receipts={state.receipts}
@@ -1054,7 +1245,7 @@ export default function App() {
                       })}
                     </div>
                   )}
-                </>
+                </div>
               )
             )}
 
@@ -1073,8 +1264,9 @@ export default function App() {
               )
             )}
 
-            {activeTab === 'focus' && (
+            <div className={activeTab === 'focus' ? 'w-full' : 'hidden'}>
               <FocusStudio
+                key={`${mode}-${currentUser.id}`}
                 currentUser={currentUser}
                 squad={state.squad}
                 liveSquadmates={liveSquadmates}
@@ -1085,7 +1277,7 @@ export default function App() {
                 onToast={showToast}
                 onPublishReceipt={handlePublishReceipt}
               />
-            )}
+            </div>
 
             {activeTab === 'activity' && (
               <ActivityView
@@ -1137,6 +1329,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab(item.key)}
               aria-label={item.label}
+              aria-current={isActive ? 'page' : undefined}
               className={`flex h-full flex-1 items-center justify-center transition duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0095f6]/50 active:scale-90 ${
                 isActive ? 'text-primary' : 'text-muted hover:text-secondary'
               }`}
@@ -1160,8 +1353,12 @@ export default function App() {
           onClose={() => setStoryMemberId(null)}
           onSendReaction={(memberId, emoji, receiptId) => {
             const target = membersById[memberId];
-            if (emoji === '🧢' && receiptId) {
-              handleToggleCap(receiptId);
+            if (emoji === '🧢') {
+              if (receiptId) {
+                handleToggleCap(receiptId);
+              } else {
+                showToast(`${target?.username ?? 'This squadmate'} has no receipt to Cap? yet.`);
+              }
             } else {
               showToast(`Sent ${emoji} to ${target?.username ?? 'squadmate'}!`);
             }
@@ -1181,8 +1378,58 @@ export default function App() {
           entries={leaderboardEntries}
           receipts={state.receipts}
           onClose={() => setShowWrapped(false)}
-          onCopySummary={() => showToast('Weekly Wrapped summary copied!')}
+          onCopySummary={(_text, ok) =>
+            showToast(
+              ok
+                ? 'Weekly Wrapped summary copied!'
+                : 'Copy failed — clipboard permission unavailable.'
+            )
+          }
         />
+      )}
+
+      {/* Reset Confirmation Modal */}
+      {showResetConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-confirm-title"
+          onClick={() => setShowResetConfirm(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-fade-up bg-surface border-hairline text-primary w-full max-w-[380px] rounded-2xl border p-6 shadow-lg"
+          >
+            <h2
+              id="reset-confirm-title"
+              className="font-display text-base font-extrabold tracking-[-0.03em]"
+            >
+              {mode === 'live' ? 'Reset live profile?' : 'Reset demo squad?'}
+            </h2>
+            <p className="text-secondary mt-2 text-xs leading-[1.55]">
+              {mode === 'live'
+                ? 'This will sign you out of Supabase (if connected) and clear your local Live workspace on this device.'
+                : 'This will clear your local Demo changes and restore the default sample squad.'}
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(false)}
+                className="btn-secondary text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={performResetCurrentMode}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition duration-150 ease-out hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 active:scale-[0.98]"
+              >
+                {mode === 'live' ? 'Reset Live Profile' : 'Reset Demo'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Edit Profile & Squad Settings Modal */}
@@ -1206,7 +1453,11 @@ export default function App() {
 
       {/* Subtle Toast Notification */}
       {toast && (
-        <div className="animate-toast-in fixed bottom-18 left-1/2 z-50 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-50 shadow-lg md:bottom-6 dark:bg-zinc-100 dark:text-zinc-950">
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-toast-in fixed bottom-18 left-1/2 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-50 shadow-lg md:bottom-6 dark:bg-zinc-100 dark:text-zinc-950"
+        >
           {toast}
         </div>
       )}
