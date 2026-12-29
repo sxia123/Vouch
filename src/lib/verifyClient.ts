@@ -43,7 +43,7 @@ export interface ShrinkTaskResult {
 }
 
 const VERIFY_ENDPOINT = '/api/verify';
-const DEFAULT_TIMEOUT_MS = 9500;
+const DEFAULT_TIMEOUT_MS = 16000;
 
 async function postVerifyApi(
   payload: Record<string, unknown>,
